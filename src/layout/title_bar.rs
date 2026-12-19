@@ -145,7 +145,7 @@ const LIGHT: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.55),
     // #F7F9FC
     solid: Color::new_unpremul(247. / 255., 249. / 255., 252. / 255., 1.),
-    // PENDING-HOVER: text color #223149 at 8% and 14%.
+    // Hover and press (not in the deck; chosen by the user): text color #223149 at 8% and 14%.
     hover: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.08),
     pressed: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.14),
 };
@@ -159,7 +159,7 @@ const DARK: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.08),
     // #2E2F34
     solid: Color::new_unpremul(46. / 255., 47. / 255., 52. / 255., 1.),
-    // PENDING-HOVER: white at 10% and 18%.
+    // Hover and press (not in the deck; chosen by the user): white at 10% and 18%.
     hover: Color::new_unpremul(1., 1., 1., 0.10),
     pressed: Color::new_unpremul(1., 1., 1., 0.18),
 };

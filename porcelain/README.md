@@ -18,7 +18,11 @@ upstream.
   we honor what the app asks for. Apps that draw their own bar (GTK,
   libadwaita) keep it, so a window never shows two. The bar follows the design
   deck: glass (blur plus white tint), a centered Red Hat Display title, and
-  Feather minus, square and x icons on the right. It keeps the window's top
+  Feather minus, square and x icons on the right, scaled to look the same
+  size (Feather's square is bigger than its x on its own grid). The control
+  under the pointer gets a rounded 8px highlight, darker while held (the deck
+  doesn't define hover; the user chose this look). Sizes and spacing are
+  measured from the deck's mockup. It keeps the window's top
   corners. Drag moves the window, double-click maximizes, and the buttons act
   on release. Fullscreen hides the bar; maximized windows keep it. Code:
   `src/layout/title_bar.rs` (look and hit areas), `Tile` in
