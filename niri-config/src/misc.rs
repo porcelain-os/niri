@@ -64,10 +64,20 @@ impl Default for ScreenshotPath {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HotkeyOverlay {
     pub skip_at_startup: bool,
     pub hide_not_bound: bool,
+}
+
+impl Default for HotkeyOverlay {
+    fn default() -> Self {
+        Self {
+            // Porcelain: no keyboard-shortcut cheat sheet popping up at login.
+            skip_at_startup: true,
+            hide_not_bound: false,
+        }
+    }
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq, Eq)]

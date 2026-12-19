@@ -1,0 +1,130 @@
+# Porcelain OS: test niri and build its RPM for amd64 and arm64.
+# A tag like porcelain-26.04-1 publishes a GitHub Release with the RPMs,
+# which porcelain-os/porcelain-os installs in its image.
+name: Porcelain RPM
+
+on:
+  push:
+    branches: [porcelain]
+    tags: ['porcelain-*']
+  pull_request:
+    branches: [porcelain]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUILD_DEPS: >-
+    git xz rpm-build systemd-rpm-macros cargo rust clang gcc
+    cairo-gobject-devel dbus-devel libgbm-devel libdisplay-info-devel
+    libinput-devel pipewire-devel libseat-devel systemd-devel pango-devel
+    wayland-devel libxkbcommon-devel mesa-libEGL mesa-dri-drivers
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    container: quay.io/fedora/fedora:45
+    steps:
+      - name: Install build dependencies
+        run: dnf5 -y install --setopt=install_weak_deps=False $BUILD_DEPS
+
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: test-
+
+      - name: Test
+        run: cargo test --locked --all --exclude niri-visual-tests
+
+  rpm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    name: rpm (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: quay.io/fedora/fedora:45
+    steps:
+      - name: Install build dependencies
+        run: dnf5 -y install --setopt=install_weak_deps=False $BUILD_DEPS
+
+      - uses: actions/checkout@v6
+        with:
+          show-progress: false
+
+      - name: Pick the release number
+        id: release
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          version=$(rpmspec -q --srpm --qf '%{version}' porcelain/niri.spec)
+          if [[ "$GITHUB_REF" == refs/tags/porcelain-* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+            # porcelain-<version>-<release>, e.g. porcelain-26.04-1
+            [[ "$tag" == "porcelain-$version-"* ]] || {
+              echo "::error::tag $tag does not match spec version $version"; exit 1; }
+            release="${tag#porcelain-$version-}"
+          else
+            release="0.${GITHUB_RUN_NUMBER}.g$(git rev-parse --short HEAD)"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - name: Build RPM
+        run: porcelain/build-rpm.sh "${{ steps.release.outputs.release }}"
+
+      - name: Check the package
+        run: |
+          rpm -qpi porcelain/rpmbuild/RPMS/*/niri-*.rpm
+          dnf5 -y install porcelain/rpmbuild/RPMS/*/niri-*.rpm
+          niri --version
+          niri validate -c resources/default-config.kdl
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: niri-rpm-${{ matrix.arch }}
+          path: porcelain/rpmbuild/RPMS/*/niri-*.rpm
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/porcelain-')
+    needs: [test, rpm]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: niri-rpm-*
+          merge-multiple: true
+          path: rpms
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd rpms
+          find . -name '*.rpm' -exec mv {} . \;
+          sha256sum *.rpm > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$TAG" *.rpm SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes "niri for Porcelain OS, built from ${GITHUB_SHA}."

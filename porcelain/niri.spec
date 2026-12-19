@@ -1,0 +1,107 @@
+# Porcelain OS build of niri (porcelain-os/niri, branch "porcelain").
+# Built by .github/workflows/porcelain-rpm.yml through porcelain/build-rpm.sh.
+# Packaging follows Fedora's niri.spec and upstream's niri.spec.rpkg.
+
+# Keep line tables in the binary (upstream's release profile) so panic
+# backtraces stay readable without a debuginfo package.
+%global debug_package %{nil}
+%global __strip /bin/true
+
+%{!?porcelain_release: %global porcelain_release 0.dev}
+%{!?commit: %global commit unknown}
+
+Name:           niri
+# Epoch 1 so Fedora's niri never replaces ours in a dnf transaction.
+Epoch:          1
+Version:        26.04
+Release:        %{porcelain_release}.porcelain%{?dist}
+Summary:        Porcelain OS Wayland compositor, based on niri
+
+License:        GPL-3.0-or-later AND Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND ISC AND MIT AND MPL-2.0 AND Unicode-3.0 AND Zlib
+URL:            https://github.com/porcelain-os/niri
+# git archive of the porcelain branch, and its crates from `cargo vendor`.
+Source0:        niri-%{version}.tar.gz
+Source1:        niri-%{version}-vendor.tar.xz
+Source2:        vendor.toml
+
+ExcludeArch:    %{ix86}
+
+BuildRequires:  cargo >= 1.88
+BuildRequires:  rust >= 1.88
+BuildRequires:  clang
+BuildRequires:  gcc
+BuildRequires:  systemd-rpm-macros
+BuildRequires:  pkgconfig(cairo-gobject)
+BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  pkgconfig(gbm)
+BuildRequires:  pkgconfig(libdisplay-info)
+BuildRequires:  pkgconfig(libinput)
+BuildRequires:  pkgconfig(libpipewire-0.3)
+BuildRequires:  pkgconfig(libseat)
+BuildRequires:  pkgconfig(libudev)
+BuildRequires:  pkgconfig(pango)
+BuildRequires:  pkgconfig(systemd)
+BuildRequires:  pkgconfig(wayland-server)
+BuildRequires:  pkgconfig(xkbcommon)
+
+# Xwayland support
+Requires:       xwayland-satellite >= 0.7
+# Loaded through dlopen
+Requires:       libwayland-server
+Requires:       mesa-dri-drivers
+Requires:       mesa-libEGL
+
+Provides:       porcelain-compositor = %{epoch}:%{version}-%{release}
+
+%description
+The Porcelain OS compositor: niri with floating windows as the default
+layout. Windows open floating and centered unless a window rule says
+otherwise.
+
+%prep
+%autosetup -n niri-%{version} -a1
+mkdir -p .cargo
+cat %{SOURCE2} >> .cargo/config.toml
+
+%build
+export NIRI_BUILD_VERSION_STRING="%{version}-%{porcelain_release} (Porcelain, %{commit})"
+cargo build --release --frozen --offline
+
+target/release/niri completions bash > niri.bash
+target/release/niri completions fish > niri.fish
+target/release/niri completions zsh > _niri
+
+%install
+install -Dpm0755 target/release/niri -t %{buildroot}%{_bindir}
+install -Dpm0755 resources/niri-session -t %{buildroot}%{_bindir}
+install -Dpm0644 resources/niri.desktop -t %{buildroot}%{_datadir}/wayland-sessions
+install -Dpm0644 resources/niri-portals.conf -t %{buildroot}%{_datadir}/xdg-desktop-portal
+install -Dpm0644 resources/niri.service -t %{buildroot}%{_userunitdir}
+install -Dpm0644 resources/niri-shutdown.target -t %{buildroot}%{_userunitdir}
+install -Dpm0644 niri.bash -t %{buildroot}%{bash_completions_dir}
+install -Dpm0644 niri.fish -t %{buildroot}%{fish_completions_dir}
+install -Dpm0644 _niri -t %{buildroot}%{zsh_completions_dir}
+
+%post
+%systemd_user_post niri.service
+
+%preun
+%systemd_user_preun niri.service
+
+%postun
+%systemd_user_postun niri.service
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/niri
+%{_bindir}/niri-session
+%dir %{_datadir}/wayland-sessions/
+%{_datadir}/wayland-sessions/niri.desktop
+%dir %{_datadir}/xdg-desktop-portal/
+%{_datadir}/xdg-desktop-portal/niri-portals.conf
+%{_userunitdir}/niri.service
+%{_userunitdir}/niri-shutdown.target
+%{bash_completions_dir}/niri.bash
+%{fish_completions_dir}/niri.fish
+%{zsh_completions_dir}/_niri

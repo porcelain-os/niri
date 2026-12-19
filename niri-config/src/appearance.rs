@@ -243,7 +243,8 @@ pub struct FocusRing {
 impl Default for FocusRing {
     fn default() -> Self {
         Self {
-            off: false,
+            // Porcelain: no outline around windows (design deck, Window Style).
+            off: true,
             width: 4.,
             active_color: Color::from_rgba8_unpremul(127, 200, 255, 255),
             inactive_color: Color::from_rgba8_unpremul(80, 80, 80, 255),
