@@ -1800,6 +1800,25 @@ impl<W: LayoutElement> Workspace<W> {
             })
     }
 
+    /// Porcelain: what a point hits on a compositor-drawn title bar, if anything.
+    pub fn title_bar_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<super::title_bar::TitleBarHit> {
+        self.tiles_with_render_positions()
+            .find_map(|(tile, tile_pos, visible)| {
+                // Same topmost-tile logic as resize_edges_under().
+                if !visible {
+                    return None;
+                }
+
+                let pos_within_tile = pos - tile_pos;
+                tile.hit(pos_within_tile)?;
+                Some(tile.title_bar_hit(pos_within_tile))
+            })
+            .flatten()
+    }
+
     pub fn descendants_added(&mut self, id: &W::Id) -> bool {
         self.floating.descendants_added(id)
     }

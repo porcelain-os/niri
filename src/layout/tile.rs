@@ -11,6 +11,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
 use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
 use super::shadow::Shadow;
+use super::title_bar::{self, TitleBar, TitleBarHit, TitleBarRenderElement};
 use super::{
     HitType, LayoutElement, LayoutElementRenderElement, LayoutElementRenderSnapshot, Options,
     SizeFrac, RESIZE_ANIMATION_THRESHOLD,
@@ -49,6 +50,14 @@ pub struct Tile<W: LayoutElement> {
 
     /// The shadow around the window.
     shadow: Shadow,
+
+    /// Porcelain: the compositor-drawn title bar, for windows with server-side decorations.
+    title_bar: TitleBar,
+
+    /// Porcelain: whether the window uses server-side decorations and so gets a title bar.
+    ///
+    /// Cached from the window's committed decoration mode in `update_window()`.
+    has_title_bar: bool,
 
     /// This tile's current sizing mode.
     ///
@@ -133,6 +142,8 @@ niri_render_elements! {
         Offscreen = OffscreenRenderElement,
         ExtraDamage = ExtraDamage,
         BackgroundEffect = BackgroundEffectElement,
+        // Porcelain: compositor-drawn title bar.
+        TitleBar = TitleBarRenderElement,
     }
 }
 
@@ -188,11 +199,18 @@ impl<W: LayoutElement> Tile<W> {
         let shadow_config = options.layout.shadow.merged_with(&rules.shadow);
         let sizing_mode = window.sizing_mode();
 
+        // Porcelain: title bar for windows with server-side decorations.
+        let has_title_bar = window.has_ssd();
+        let mut title_bar = TitleBar::new();
+        title_bar.update_config(options.porcelain, options.blur);
+
         Self {
             window,
             border: FocusRing::new(border_config.into()),
             focus_ring: FocusRing::new(focus_ring_config),
             shadow: Shadow::new(shadow_config),
+            title_bar,
+            has_title_bar,
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
             restore_to_floating: false,
@@ -252,6 +270,10 @@ impl<W: LayoutElement> Tile<W> {
         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
         self.shadow.update_config(shadow_config);
 
+        // Porcelain: light/dark mode, Reduce transparency and blur settings.
+        self.title_bar
+            .update_config(self.options.porcelain, self.options.blur);
+
         self.window.update_config(self.options.blur);
     }
 
@@ -264,6 +286,9 @@ impl<W: LayoutElement> Tile<W> {
     pub fn update_window(&mut self) {
         let prev_sizing_mode = self.sizing_mode;
         self.sizing_mode = self.window.sizing_mode();
+
+        // Porcelain: the window may have switched between client- and server-side decorations.
+        self.has_title_bar = self.window.has_ssd();
 
         if let Some(animate_from) = self.window.take_animation_snapshot() {
             let params = if let Some(resize) = self.resize_animation.take() {
@@ -286,6 +311,10 @@ impl<W: LayoutElement> Tile<W> {
                     let width = self.border.width();
                     tile_size.w += width * 2.;
                     tile_size.h += width * 2.;
+                }
+                // Porcelain: the title bar is part of the tile outside fullscreen.
+                if !prev_sizing_mode.is_fullscreen() {
+                    tile_size.h += self.title_bar_height_nonfullscreen().unwrap_or(0.);
                 }
 
                 tile_size.w = tile_size_from.w + (tile_size.w - tile_size_from.w) * val;
@@ -325,6 +354,10 @@ impl<W: LayoutElement> Tile<W> {
                     let width = self.border.width();
                     tile_size.w += width * 2.;
                     tile_size.h += width * 2.;
+                }
+                // Porcelain: the title bar is part of the tile outside fullscreen.
+                if !prev_sizing_mode.is_fullscreen() {
+                    tile_size.h += self.title_bar_height_nonfullscreen().unwrap_or(0.);
                 }
 
                 let fullscreen_from = if prev_sizing_mode.is_fullscreen() {
@@ -404,8 +437,7 @@ impl<W: LayoutElement> Tile<W> {
 
         let window_size = self.window_size();
         let radius = self
-            .window
-            .geometry_corner_radius()
+            .window_corner_radius()
             .fit_to(window_size.w as f32, window_size.h as f32);
         self.rounded_corner_damage.set_corner_radius(radius);
     }
@@ -537,6 +569,24 @@ impl<W: LayoutElement> Tile<W> {
         );
 
         self.fullscreen_backdrop.resize(animated_tile_size);
+
+        // Porcelain: the title bar takes the window's top corners.
+        if self.title_bar_height().is_some() {
+            let radius = self.window.geometry_corner_radius();
+            let radius = CornerRadius {
+                top_left: radius.top_left,
+                top_right: radius.top_right,
+                bottom_right: 0.,
+                bottom_left: 0.,
+            }
+            .scaled_by(1. - expanded_progress as f32);
+            self.title_bar.update_render_elements(
+                self.animated_window_size().w,
+                is_active,
+                radius,
+                self.scale,
+            );
+        }
     }
 
     pub fn scale(&self) -> f64 {
@@ -752,7 +802,9 @@ impl<W: LayoutElement> Tile<W> {
         // - During animations, the window remains centered within the tile; this is important for
         //   the to/from fullscreen animation.
         loc.x += (target_size.w - window_size.w) / 2.;
-        loc.y += (target_size.h - window_size.h) / 2.;
+        // Porcelain: the window sits below its title bar.
+        let title_bar = self.title_bar_height().unwrap_or(0.);
+        loc.y += title_bar + (target_size.h - title_bar - window_size.h) / 2.;
 
         // Round to physical pixels.
         loc = loc
@@ -778,6 +830,9 @@ impl<W: LayoutElement> Tile<W> {
             size.h += width * 2.;
         }
 
+        // Porcelain: the title bar is part of the tile.
+        size.h += self.title_bar_height().unwrap_or(0.);
+
         size
     }
 
@@ -796,6 +851,9 @@ impl<W: LayoutElement> Tile<W> {
             size.w += width * 2.;
             size.h += width * 2.;
         }
+
+        // Porcelain: the title bar is part of the tile.
+        size.h += self.title_bar_height().unwrap_or(0.);
 
         size
     }
@@ -910,6 +968,11 @@ impl<W: LayoutElement> Tile<W> {
             size.h = f64::max(1., size.h - width * 2.);
         }
 
+        // Porcelain: leave room for the title bar.
+        if let Some(height) = self.title_bar_height_nonfullscreen() {
+            size.h = f64::max(1., size.h - height);
+        }
+
         // The size request has to be i32 unfortunately, due to Wayland. We floor here instead of
         // round to avoid situations where proportionally-sized columns don't fit on the screen
         // exactly.
@@ -930,6 +993,8 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
+        // Porcelain: the title bar adds to the tile height.
+        let size = size + self.title_bar_height_nonfullscreen().unwrap_or(0.);
         if self.border.is_off() {
             size
         } else {
@@ -946,6 +1011,8 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
+        // Porcelain: the title bar takes part of the tile height.
+        let size = size - self.title_bar_height_nonfullscreen().unwrap_or(0.);
         if self.border.is_off() {
             size
         } else {
@@ -955,10 +1022,15 @@ impl<W: LayoutElement> Tile<W> {
 
     pub fn request_maximized(
         &mut self,
-        size: Size<f64, Logical>,
+        mut size: Size<f64, Logical>,
         animate: bool,
         transaction: Option<Transaction>,
     ) {
+        // Porcelain: maximized windows keep their title bar.
+        if let Some(height) = self.title_bar_height_nonfullscreen() {
+            size.h = f64::max(1., size.h - height);
+        }
+
         self.window.request_size(
             size.to_i32_round(),
             SizingMode::Maximized,
@@ -990,6 +1062,11 @@ impl<W: LayoutElement> Tile<W> {
             size.h += width * 2.;
         }
 
+        // Porcelain: the title bar adds to the minimum height.
+        if let Some(height) = self.title_bar_height_nonfullscreen() {
+            size.h = f64::max(1., size.h) + height;
+        }
+
         size
     }
 
@@ -1008,7 +1085,52 @@ impl<W: LayoutElement> Tile<W> {
             }
         }
 
+        // Porcelain: the title bar adds to the maximum height.
+        if let Some(height) = self.title_bar_height_nonfullscreen() {
+            if size.h > 0. {
+                size.h += height;
+            }
+        }
+
         size
+    }
+
+    /// Porcelain: height of the title bar if the window has one in its current sizing mode.
+    ///
+    /// Fullscreen windows have no title bar; maximized ones keep it.
+    pub fn title_bar_height(&self) -> Option<f64> {
+        if self.sizing_mode.is_fullscreen() {
+            return None;
+        }
+        self.title_bar_height_nonfullscreen()
+    }
+
+    /// Porcelain: height of the title bar if the window has one outside fullscreen.
+    fn title_bar_height_nonfullscreen(&self) -> Option<f64> {
+        self.has_title_bar
+            .then(|| round_logical_in_physical_max1(self.scale, title_bar::HEIGHT))
+    }
+
+    /// Porcelain: the window's own corner radius, with the top corners taken by the title bar.
+    fn window_corner_radius(&self) -> CornerRadius {
+        let radius = self.window.geometry_corner_radius();
+        if self.title_bar_height().is_none() {
+            return radius;
+        }
+        CornerRadius {
+            top_left: 0.,
+            top_right: 0.,
+            ..radius
+        }
+    }
+
+    /// Porcelain: what a point within the tile hits on the title bar, if anything.
+    pub fn title_bar_hit(&self, point: Point<f64, Logical>) -> Option<TitleBarHit> {
+        let height = self.title_bar_height()?;
+        let point = point - self.bob_offset();
+        let window_loc = self.window_loc();
+        let bar_loc = Point::from((window_loc.x, window_loc.y - height));
+        title_bar::hit(self.animated_window_size().w, point - bar_loc)
     }
 
     pub fn bob_offset(&self) -> Point<f64, Logical> {
@@ -1056,6 +1178,8 @@ impl<W: LayoutElement> Tile<W> {
         let bob_offset = self.bob_offset();
         let location = location + bob_offset;
         xray_pos = xray_pos.offset(bob_offset);
+        // Porcelain: the title bar's backdrop position, relative to the tile.
+        let tile_xray_pos = xray_pos;
 
         let window_loc = self.window_loc();
         let window_size = self.window_size();
@@ -1069,9 +1193,9 @@ impl<W: LayoutElement> Tile<W> {
         // Clip to geometry including during the fullscreen animation to help with buggy clients
         // that submit a full-sized buffer before acking the fullscreen state (Firefox).
         let clip_to_geometry = fullscreen_progress < 1. && rules.clip_to_geometry == Some(true);
+        // Porcelain: with a title bar, the window keeps only its bottom corners rounded.
         let radius = self
-            .window
-            .geometry_corner_radius()
+            .window_corner_radius()
             .scaled_by(1. - expanded_progress as f32);
 
         // Popups go on top, whether it's resize or not.
@@ -1236,6 +1360,25 @@ impl<W: LayoutElement> Tile<W> {
                 .render_normal(ctx.r(), window_render_loc, scale, win_alpha, &mut |elem| {
                     push(clip(elem))
                 });
+        }
+
+        // Porcelain: the title bar above the window, for windows with server-side decorations.
+        if let Some(height) = self.title_bar_height() {
+            let bar_loc = Point::from((window_loc.x, window_loc.y - height));
+            // Like MRU titles, hide the title of windows blocked out from this render target.
+            let title = if ctx.target.should_block_out(rules.block_out_from) {
+                None
+            } else {
+                self.window.title()
+            };
+            self.title_bar.render(
+                ctx.r(),
+                location + bar_loc,
+                title.as_deref(),
+                self.scale,
+                tile_xray_pos.offset(bar_loc),
+                &mut |elem| push(elem.into()),
+            );
         }
 
         if fullscreen_progress > 0. {

@@ -39,6 +39,8 @@ pub mod layer_rule;
 pub mod layout;
 pub mod misc;
 pub mod output;
+// Porcelain: settings for Porcelain OS's own additions.
+pub mod porcelain;
 pub mod recent_windows;
 pub mod utils;
 pub mod window_rule;
@@ -55,6 +57,7 @@ pub use crate::layer_rule::LayerRule;
 pub use crate::layout::*;
 pub use crate::misc::*;
 pub use crate::output::{Output, OutputName, Outputs, Position, Vrr};
+pub use crate::porcelain::Porcelain;
 use crate::recent_windows::RecentWindowsPart;
 pub use crate::recent_windows::{MruDirection, MruFilter, MruPreviews, MruScope, RecentWindows};
 pub use crate::utils::FloatOrInt;
@@ -92,6 +95,8 @@ pub struct Config {
     pub debug: Debug,
     pub workspaces: Vec<Workspace>,
     pub recent_windows: RecentWindows,
+    // Porcelain: appearance of what the compositor draws itself.
+    pub porcelain: Porcelain,
 }
 
 #[derive(Debug, Clone)]
@@ -203,6 +208,8 @@ where
                 "xwayland-satellite" => m_merge!(xwayland_satellite),
                 "switch-events" => m_merge!(switch_events),
                 "debug" => m_merge!(debug),
+                // Porcelain: appearance of what the compositor draws itself.
+                "porcelain" => m_merge!(porcelain),
 
                 // Multipart sections.
                 "output" => {
@@ -2383,6 +2390,10 @@ mod tests {
                         hotkey_overlay_title: None,
                     },
                 ],
+            },
+            porcelain: Porcelain {
+                dark_mode: false,
+                reduce_transparency: false,
             },
         }
         "#);

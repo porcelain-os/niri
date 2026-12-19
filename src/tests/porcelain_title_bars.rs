@@ -1,0 +1,185 @@
+//! Porcelain: tests for compositor-drawn title bars.
+//!
+//! Windows that use server-side decorations get a 36 px title bar above them. Windows that draw
+//! their own (client-side decorations, or no decoration protocol at all, like GTK 4) don't.
+
+use client::ClientId;
+use insta::assert_snapshot;
+use niri_config::Config;
+use niri_ipc::WindowLayout;
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
+use smithay::utils::Point;
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use super::*;
+use crate::layout::title_bar::{TitleBarButton, TitleBarHit};
+
+/// Opens an 800 × 600 window on a 1920 × 1080 output, asking for `mode` decorations if any.
+fn open_window(mode: Option<Mode>) -> (Fixture, ClientId, WlSurface) {
+    let mut f = Fixture::with_porcelain_config(Config::default());
+    f.add_output(1, (1920, 1080));
+
+    let id = f.add_client();
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    if let Some(mode) = mode {
+        f.client(id).state.request_decoration(&surface, mode);
+    }
+    f.client(id).window(&surface).commit();
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(800, 600);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    (f, id, surface)
+}
+
+fn only_window_layout(f: &mut Fixture) -> WindowLayout {
+    let ws = f.niri().layout.active_workspace().unwrap();
+    let mut layouts = ws.tiles_with_ipc_layouts().map(|(_, layout)| layout);
+    let layout = layouts.next().unwrap();
+    assert!(layouts.next().is_none());
+    layout
+}
+
+fn title_bar_hit(f: &mut Fixture, x: f64, y: f64) -> Option<TitleBarHit> {
+    let output = f.niri_output(1);
+    f.niri()
+        .layout
+        .title_bar_under(&output, Point::from((x, y)))
+}
+
+#[test]
+fn server_side_window_gets_a_title_bar() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+
+    // The app is told to leave decorations to us.
+    let window = f.client(id).window(&surface);
+    assert_eq!(window.decoration_mode, Some(Mode::ServerSide));
+
+    // The tile is the window plus the bar on top, still centered on the output.
+    let layout = only_window_layout(&mut f);
+    assert_eq!(layout.window_size, (800, 600));
+    assert_eq!(layout.tile_size, (800., 636.));
+    assert_eq!(layout.window_offset_in_tile, (0., 36.));
+    assert_eq!(layout.tile_pos_in_workspace_view, Some((560., 222.)));
+}
+
+#[test]
+fn client_side_window_keeps_its_own_title_bar() {
+    let (mut f, id, surface) = open_window(Some(Mode::ClientSide));
+
+    // We honor the app's wish to draw its own decorations.
+    let window = f.client(id).window(&surface);
+    assert_eq!(window.decoration_mode, Some(Mode::ClientSide));
+
+    let layout = only_window_layout(&mut f);
+    assert_eq!(layout.tile_size, (800., 600.));
+    assert_eq!(layout.window_offset_in_tile, (0., 0.));
+    assert_eq!(title_bar_hit(&mut f, 960., 250.), None);
+}
+
+#[test]
+fn window_without_decoration_protocol_has_no_title_bar() {
+    // Like GTK 4 and libadwaita apps, which never use xdg-decoration.
+    let (mut f, _, _) = open_window(None);
+
+    let layout = only_window_layout(&mut f);
+    assert_eq!(layout.tile_size, (800., 600.));
+    assert_eq!(layout.window_offset_in_tile, (0., 0.));
+}
+
+#[test]
+fn title_bar_hits() {
+    let (mut f, _, _) = open_window(Some(Mode::ServerSide));
+
+    // The bar spans x 560..1360 and y 222..258. Controls sit on the right: 16 px padding, then
+    // 36 px for each of x, square and minus.
+    let y = 240.;
+    let button = |b| Some(TitleBarHit::Button(b));
+    assert_eq!(
+        title_bar_hit(&mut f, 1360. - 34., y),
+        button(TitleBarButton::Close)
+    );
+    assert_eq!(
+        title_bar_hit(&mut f, 1360. - 70., y),
+        button(TitleBarButton::Maximize)
+    );
+    assert_eq!(
+        title_bar_hit(&mut f, 1360. - 106., y),
+        button(TitleBarButton::Minimize)
+    );
+    assert_eq!(title_bar_hit(&mut f, 960., y), Some(TitleBarHit::Drag));
+
+    // The window itself is not the bar.
+    assert_eq!(title_bar_hit(&mut f, 960., 300.), None);
+    // Neither is the empty desktop.
+    assert_eq!(title_bar_hit(&mut f, 100., 100.), None);
+}
+
+#[test]
+fn maximized_window_keeps_its_title_bar() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+    let _ = f.client(id).window(&surface).recent_configures();
+
+    let niri = f.niri();
+    let window = niri.layout.windows().next().unwrap().1.window.clone();
+    niri.layout.toggle_maximized(&window);
+    f.double_roundtrip(id);
+
+    // The window gets the full height minus the bar.
+    assert_snapshot!(
+        f.client(id).window(&surface).format_recent_configures(),
+        @"size: 1920 × 1044, bounds: 1888 × 1048, states: [TiledLeft, TiledRight, TiledTop, TiledBottom, Activated, Maximized]"
+    );
+
+    let window = f.client(id).window(&surface);
+    window.set_size(1920, 1044);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let layout = only_window_layout(&mut f);
+    assert_eq!(layout.tile_size, (1920., 1080.));
+    assert_eq!(layout.window_offset_in_tile, (0., 36.));
+}
+
+#[test]
+fn fullscreen_window_has_no_title_bar() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+    let _ = f.client(id).window(&surface).recent_configures();
+
+    let niri = f.niri();
+    let window = niri.layout.windows().next().unwrap().1.window.clone();
+    niri.layout.set_fullscreen(&window, true);
+    f.double_roundtrip(id);
+
+    // Fullscreen gets the whole output.
+    assert_snapshot!(
+        f.client(id).window(&surface).format_recent_configures(),
+        @"size: 1920 × 1080, bounds: 1888 × 1048, states: [TiledLeft, TiledRight, TiledTop, TiledBottom, Activated, Fullscreen]"
+    );
+
+    let window = f.client(id).window(&surface);
+    window.set_size(1920, 1080);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    let layout = only_window_layout(&mut f);
+    assert_eq!(layout.tile_size, (1920., 1080.));
+    assert_eq!(layout.window_offset_in_tile, (0., 0.));
+}
+
+#[test]
+fn porcelain_config_section_parses() {
+    let config = Config::parse_mem("porcelain { dark-mode; reduce-transparency; }").unwrap();
+    assert!(config.porcelain.dark_mode);
+    assert!(config.porcelain.reduce_transparency);
+
+    // Light mode with glass is the default.
+    let config = Config::default();
+    assert!(!config.porcelain.dark_mode);
+    assert!(!config.porcelain.reduce_transparency);
+}

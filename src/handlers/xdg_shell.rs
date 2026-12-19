@@ -41,7 +41,7 @@ use crate::input::move_grab::MoveGrab;
 use crate::input::resize_grab::ResizeGrab;
 use crate::input::touch_resize_grab::TouchResizeGrab;
 use crate::input::{PointerOrTouchStartData, DOUBLE_CLICK_TIME};
-use crate::layout::ActivateWindow;
+use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, PopupGrabState, State};
 use crate::utils::transaction::Transaction;
 use crate::utils::{
@@ -905,6 +905,18 @@ impl XdgShellHandler for State {
 
     fn title_changed(&mut self, toplevel: ToplevelSurface) {
         self.update_window_rules(&toplevel);
+
+        // Porcelain: redraw so a compositor-drawn title bar shows the new title.
+        if let Some((mapped, Some(output))) = self
+            .niri
+            .layout
+            .find_window_and_output(toplevel.wl_surface())
+        {
+            if mapped.has_ssd() {
+                let output = output.clone();
+                self.niri.queue_redraw(&output);
+            }
+        }
     }
 
     fn parent_changed(&mut self, toplevel: ToplevelSurface) {
