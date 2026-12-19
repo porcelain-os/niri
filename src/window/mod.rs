@@ -361,11 +361,34 @@ impl ResolvedWindowRules {
         (min_size, max_size)
     }
 
-    pub fn compute_open_floating(&self, _toplevel: &ToplevelSurface) -> bool {
-        // Porcelain: every window opens floating unless a window rule says otherwise
-        // (`open-floating false` tiles it). Upstream tiles by default and floats only
-        // dialogs and fixed-height windows.
-        self.open_floating.unwrap_or(true)
+    pub fn compute_open_floating(
+        &self,
+        toplevel: &ToplevelSurface,
+        floating_by_default: bool,
+    ) -> bool {
+        if let Some(res) = self.open_floating {
+            return res;
+        }
+
+        // Porcelain: windows open floating unless `layout { floating-by-default false; }`.
+        if floating_by_default {
+            return true;
+        }
+
+        // Windows with a parent (usually dialogs) open as floating by default.
+        if toplevel.parent().is_some() {
+            return true;
+        }
+
+        let (min_size, max_size) = with_states(toplevel.wl_surface(), |state| {
+            let mut guard = state.cached_state.get::<SurfaceCachedState>();
+            let current = guard.current();
+            (current.min_size, current.max_size)
+        });
+        let (min_size, max_size) = self.apply_min_max_size(min_size, max_size);
+
+        // We open fixed-height windows as floating.
+        min_size.h > 0 && min_size.h == max_size.h
     }
 }
 

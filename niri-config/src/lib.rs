@@ -1270,7 +1270,7 @@ mod tests {
             ],
             layout: Layout {
                 focus_ring: FocusRing {
-                    off: false,
+                    off: true,
                     width: 5.0,
                     active_color: Color {
                         r: 0.0,
@@ -1471,6 +1471,7 @@ mod tests {
                     b: 0.25,
                     a: 1.0,
                 },
+                floating_by_default: true,
             },
             prefer_no_csd: true,
             cursor: Cursor {
