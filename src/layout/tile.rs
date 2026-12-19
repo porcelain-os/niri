@@ -201,8 +201,8 @@ impl<W: LayoutElement> Tile<W> {
 
         // Porcelain: title bar for windows with server-side decorations.
         let has_title_bar = window.has_ssd();
-        let mut title_bar = TitleBar::new();
-        title_bar.update_config(options.porcelain, options.blur);
+        let mut title_bar = TitleBar::new(clock.clone());
+        title_bar.update_config(options.porcelain, options.blur, options.animations.off);
 
         Self {
             window,
@@ -271,8 +271,11 @@ impl<W: LayoutElement> Tile<W> {
         self.shadow.update_config(shadow_config);
 
         // Porcelain: light/dark mode, Reduce transparency and blur settings.
-        self.title_bar
-            .update_config(self.options.porcelain, self.options.blur);
+        self.title_bar.update_config(
+            self.options.porcelain,
+            self.options.blur,
+            self.options.animations.off,
+        );
 
         self.window.update_config(self.options.blur);
     }
@@ -443,6 +446,9 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn advance_animations(&mut self) {
+        // Porcelain: the title bar's hover fade.
+        self.title_bar.advance_animations();
+
         if let Some(open) = &mut self.open_animation {
             if open.is_done() {
                 self.open_animation = None;
@@ -474,7 +480,10 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        self.are_transitions_ongoing() || self.window.rules().baba_is_float == Some(true)
+        self.are_transitions_ongoing()
+            || self.window.rules().baba_is_float == Some(true)
+            // Porcelain: the title bar's hover fade.
+            || self.title_bar.are_animations_ongoing()
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
@@ -521,7 +530,7 @@ impl<W: LayoutElement> Tile<W> {
             .window
             .geometry_corner_radius()
             .expanded_by(border_width as f32)
-            .scaled_by(1. - expanded_progress as f32);
+            .scaled_by(1. - self.corner_progress() as f32);
         self.border.update_render_elements(
             border_window_size,
             is_active,
@@ -541,7 +550,7 @@ impl<W: LayoutElement> Tile<W> {
         } else {
             self.window
                 .geometry_corner_radius()
-                .scaled_by(1. - expanded_progress as f32)
+                .scaled_by(1. - self.corner_progress() as f32)
         };
         self.shadow.update_render_elements(
             animated_tile_size,
@@ -579,7 +588,7 @@ impl<W: LayoutElement> Tile<W> {
                 bottom_right: 0.,
                 bottom_left: 0.,
             }
-            .scaled_by(1. - expanded_progress as f32);
+            .scaled_by(1. - self.corner_progress() as f32);
             self.title_bar.update_render_elements(
                 self.animated_window_size().w,
                 is_active,
@@ -739,6 +748,14 @@ impl<W: LayoutElement> Tile<W> {
         } else {
             0.
         }
+    }
+
+    /// Porcelain: how far the corners have gone square.
+    ///
+    /// Upstream squares them for maximized windows too; the deck says maximized windows keep
+    /// their corners, so only fullscreen squares them.
+    fn corner_progress(&self) -> f64 {
+        self.fullscreen_progress()
     }
 
     fn expanded_progress(&self) -> f64 {
@@ -1197,7 +1214,7 @@ impl<W: LayoutElement> Tile<W> {
         // Porcelain: with a title bar, the window keeps only its bottom corners rounded.
         let radius = self
             .window_corner_radius()
-            .scaled_by(1. - expanded_progress as f32);
+            .scaled_by(1. - self.corner_progress() as f32);
 
         // Popups go on top, whether it's resize or not.
         self.window.render_popups(
@@ -1393,7 +1410,7 @@ impl<W: LayoutElement> Tile<W> {
                     .window
                     .geometry_corner_radius()
                     .expanded_by(border_width as f32)
-                    .scaled_by(1. - expanded_progress as f32);
+                    .scaled_by(1. - self.corner_progress() as f32);
 
                 let size = self.fullscreen_backdrop.size();
                 let color = self.fullscreen_backdrop.color();

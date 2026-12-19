@@ -6,13 +6,14 @@
 //!
 //! Look, from the Porcelain design deck ("Window Style", "Glass Material", "Color Palette"):
 //! glass background, centered title in Red Hat Display, Feather's minus, square and x icons with
-//! a 2px stroke on the right, the window's corner radius on top, no shadow and no outline.
+//! a thin 1px stroke on the right, the window's corner radius on top, no shadow and no outline.
 //!
 //! Everything here is rendered once into textures and reused; a texture is redrawn only when
 //! the title, scale, colors or available width change.
 
 use std::cell::RefCell;
 use std::cmp::min;
+use std::f64::consts::PI;
 
 use anyhow::ensure;
 use niri_config::{Color, CornerRadius, GradientInterpolation};
@@ -23,6 +24,7 @@ use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
+use crate::animation::{Animation, Clock};
 use crate::niri_render_elements;
 use crate::render_helpers::background_effect::{
     BackgroundEffect, BackgroundEffectElement, RenderParams,
@@ -52,28 +54,32 @@ const ICON_SIZE: f64 = 16.;
 ///
 /// Feather's minus, square and x have different sizes on its 24-unit grid (14, 18 and 12 units),
 /// which made the square look much bigger than the x. The mockup draws all three the same size,
-/// so each one is scaled to this size; with the stroke they all look 10 pixels.
-const ICON_GLYPH: f64 = 8.;
+/// so each one is scaled to this size; with the stroke they all look 11 pixels.
+const ICON_GLYPH: f64 = 10.;
 
-/// Stroke width of the Feather icons in logical pixels.
-const ICON_STROKE: f64 = 2.;
+/// Stroke width of the Feather icons in logical pixels: thin, per the deck.
+const ICON_STROKE: f64 = 1.;
 
-/// Width of the clickable area of each window control (the spacing between their centers).
-const BUTTON_WIDTH: f64 = 38.;
+// Spacing: the controls sit in a 6 px frame. Each one has a 24 px round lens (its hover shape),
+// centered in the 36 px bar, so 6 px from the bar's top and bottom; the close lens is 6 px from
+// the right edge too, and lenses are 4 px apart.
 
-/// Space between the rightmost control and the window edge.
-///
-/// Puts the close icon's center 36 pixels from the edge, the bar height, as in the mockup.
-const RIGHT_PADDING: f64 = 17.;
+/// Size of the round lens behind a hovered or pressed control.
+const LENS_SIZE: f64 = 24.;
 
-/// Size of the rounded square behind a hovered or pressed control.
-const HIGHLIGHT_SIZE: f64 = 28.;
+/// Width of the clickable area of each window control: its lens and the gap to the next one.
+const BUTTON_WIDTH: f64 = 28.;
 
-/// Corner radius of the hover highlight: the deck's radius for buttons.
-const HIGHLIGHT_RADIUS: f32 = 8.;
+/// Space between the rightmost clickable area and the window edge (the 6 px frame, minus half
+/// the 4 px gap that each clickable area includes).
+const RIGHT_PADDING: f64 = 4.;
 
 /// Minimum space between the title and the controls.
-const TITLE_GAP: f64 = 8.;
+const TITLE_GAP: f64 = 12.;
+
+/// How long the hover lens takes to fade in and out.
+const HOVER_FADE_IN_MS: u32 = 150;
+const HOVER_FADE_OUT_MS: u32 = 220;
 
 /// Window controls, left to right.
 pub const BUTTONS: [TitleBarButton; 3] = [
@@ -130,10 +136,23 @@ struct Palette {
     glass_tint: Color,
     /// Solid color with Reduce transparency.
     solid: Color,
-    /// Highlight behind a hovered control.
-    hover: Color,
-    /// Highlight behind a pressed control.
-    pressed: Color,
+    /// The hover lens.
+    lens: Lens,
+    /// The lens while the control is held.
+    lens_pressed: Lens,
+    /// Soft glow around a hovered icon, if any.
+    glow: Option<Color>,
+}
+
+/// A round glass lens behind a hovered control: a soft light, brightest in the middle, with a
+/// faint rim.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Lens {
+    center: Color,
+    edge: Color,
+    rim: Color,
+    /// Shade over the lens, darkest at the edge (a pressed control sits lower).
+    shade: Option<(Color, Color)>,
 }
 
 const LIGHT: Palette = Palette {
@@ -145,9 +164,27 @@ const LIGHT: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.55),
     // #F7F9FC
     solid: Color::new_unpremul(247. / 255., 249. / 255., 252. / 255., 1.),
-    // Hover and press (not in the deck; chosen by the user): text color #223149 at 8% and 14%.
-    hover: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.08),
-    pressed: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.14),
+    // Hover and press are not in the deck; the user asked for a modern, glassy highlight.
+    lens: Lens {
+        center: Color::new_unpremul(1., 1., 1., 0.92),
+        edge: Color::new_unpremul(1., 1., 1., 0.24),
+        rim: Color::new_unpremul(1., 1., 1., 0.78),
+        shade: Some((
+            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.),
+            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.06),
+        )),
+    },
+    lens_pressed: Lens {
+        center: Color::new_unpremul(1., 1., 1., 0.66),
+        edge: Color::new_unpremul(1., 1., 1., 0.16),
+        rim: Color::new_unpremul(1., 1., 1., 0.6),
+        shade: Some((
+            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.08),
+            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.12),
+        )),
+    },
+    // On light glass a glow turns muddy; the white lens is the glow.
+    glow: None,
 };
 
 const DARK: Palette = Palette {
@@ -159,9 +196,20 @@ const DARK: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.08),
     // #2E2F34
     solid: Color::new_unpremul(46. / 255., 47. / 255., 52. / 255., 1.),
-    // Hover and press (not in the deck; chosen by the user): white at 10% and 18%.
-    hover: Color::new_unpremul(1., 1., 1., 0.10),
-    pressed: Color::new_unpremul(1., 1., 1., 0.18),
+    lens: Lens {
+        center: Color::new_unpremul(1., 1., 1., 0.22),
+        edge: Color::new_unpremul(1., 1., 1., 0.05),
+        rim: Color::new_unpremul(1., 1., 1., 0.28),
+        shade: None,
+    },
+    lens_pressed: Lens {
+        center: Color::new_unpremul(1., 1., 1., 0.13),
+        edge: Color::new_unpremul(1., 1., 1., 0.04),
+        rim: Color::new_unpremul(1., 1., 1., 0.22),
+        shade: None,
+    },
+    // On dark glass, the hovered icon gets a soft white glow.
+    glow: Some(Color::new_unpremul(1., 1., 1., 0.4)),
 };
 
 fn palette(config: niri_config::Porcelain) -> &'static Palette {
@@ -220,26 +268,63 @@ pub struct TitleBar {
     background_fallback: SolidColorBuffer,
     /// Blur behind the bar.
     blur: BackgroundEffect,
-    /// Rounded square behind the hovered or pressed control.
-    highlight: BorderRenderElement,
-    controls: ControlsState,
+    /// The control whose lens is showing (fading in, shown, or fading out).
+    lens_button: Option<TitleBarButton>,
+    /// Whether that control looks pressed.
+    lens_pressed: bool,
+    /// Opacity of the lens: 0 or 1, or an animation between them.
+    lens_alpha: LensAlpha,
+    clock: Clock,
+    animations_off: bool,
     title: RefCell<TitleTexture>,
+    /// Icons at rest, in the secondary text color.
     icons: RefCell<IconTextures>,
+    /// Icons while hovered, in the text color.
+    icons_hover: RefCell<IconTextures>,
+    lens: RefCell<LensTextures>,
     config: niri_config::Porcelain,
     width: f64,
     is_active: bool,
 }
 
+/// Opacity of the hover lens.
+#[derive(Debug)]
+enum LensAlpha {
+    Static(f64),
+    Animating(Animation),
+}
+
+impl LensAlpha {
+    fn value(&self) -> f64 {
+        match self {
+            LensAlpha::Static(value) => *value,
+            LensAlpha::Animating(anim) => anim.clamped_value().clamp(0., 1.),
+        }
+    }
+
+    fn target(&self) -> f64 {
+        match self {
+            LensAlpha::Static(value) => *value,
+            LensAlpha::Animating(anim) => anim.to(),
+        }
+    }
+}
+
 impl TitleBar {
-    pub fn new() -> Self {
+    pub fn new(clock: Clock) -> Self {
         Self {
             background: BorderRenderElement::empty(),
             background_fallback: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.]),
             blur: BackgroundEffect::new(),
-            highlight: BorderRenderElement::empty(),
-            controls: ControlsState::default(),
+            lens_button: None,
+            lens_pressed: false,
+            lens_alpha: LensAlpha::Static(0.),
+            clock,
+            animations_off: false,
             title: RefCell::new(TitleTexture::default()),
             icons: RefCell::new(IconTextures::default()),
+            icons_hover: RefCell::new(IconTextures::default()),
+            lens: RefCell::new(LensTextures::default()),
             config: niri_config::Porcelain::default(),
             width: 0.,
             is_active: false,
@@ -250,9 +335,49 @@ impl TitleBar {
         &mut self,
         config: niri_config::Porcelain,
         blur_config: niri_config::Blur,
+        animations_off: bool,
     ) {
         self.config = config;
         self.blur.update_config(blur_config);
+        self.animations_off = animations_off;
+    }
+
+    /// Ends a finished hover fade.
+    pub fn advance_animations(&mut self) {
+        if let LensAlpha::Animating(anim) = &self.lens_alpha {
+            if anim.is_done() {
+                self.lens_alpha = LensAlpha::Static(anim.to());
+            }
+        }
+        if self.lens_alpha.value() == 0. && self.lens_alpha.target() == 0. {
+            self.lens_button = None;
+        }
+    }
+
+    pub fn are_animations_ongoing(&self) -> bool {
+        matches!(self.lens_alpha, LensAlpha::Animating(_))
+    }
+
+    /// Fades the lens to `target` (0 or 1), from wherever it is now.
+    fn fade_lens(&mut self, target: f64) {
+        if self.lens_alpha.target() == target {
+            return;
+        }
+        let duration_ms = if target > 0. {
+            HOVER_FADE_IN_MS
+        } else {
+            HOVER_FADE_OUT_MS
+        };
+        let config = niri_config::Animation {
+            off: self.animations_off,
+            kind: niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
+                duration_ms,
+                curve: niri_config::animations::Curve::EaseOutCubic,
+            }),
+        };
+        let from = self.lens_alpha.value();
+        let anim = Animation::new(self.clock.clone(), from, target, 0., config);
+        self.lens_alpha = LensAlpha::Animating(anim);
     }
 
     /// Updates the background for the bar's current size, focus, corner radius and controls.
@@ -266,7 +391,20 @@ impl TitleBar {
     ) {
         self.width = width;
         self.is_active = is_active;
-        self.controls = controls;
+
+        // Hover: the lens fades in on the hovered control and out when the pointer leaves the
+        // controls. Moving between controls moves the lens straight away.
+        match controls.highlighted() {
+            Some((button, pressed)) => {
+                self.lens_button = Some(button);
+                self.lens_pressed = pressed;
+                self.fade_lens(1.);
+            }
+            None => {
+                self.lens_pressed = false;
+                self.fade_lens(0.);
+            }
+        }
 
         let size = Size::from((width, HEIGHT));
         let radius = radius.fit_to(size.w as f32, size.h as f32);
@@ -293,28 +431,6 @@ impl TitleBar {
         );
         self.background_fallback
             .update(size, color.to_array_premul());
-
-        if let Some((_, pressed)) = controls.highlighted() {
-            let color = if pressed {
-                palette.pressed
-            } else {
-                palette.hover
-            };
-            let size = Size::from((HIGHLIGHT_SIZE, HIGHLIGHT_SIZE));
-            self.highlight.update(
-                size,
-                Rectangle::from_size(size),
-                GradientInterpolation::default(),
-                color,
-                color,
-                0.,
-                Rectangle::from_size(size),
-                0.,
-                CornerRadius::from(HIGHLIGHT_RADIUS),
-                scale as f32,
-                1.,
-            );
-        }
 
         // Glass is blur with the deck's saturation and noise, which come from the `blur {}`
         // config section. Reduce transparency turns the blur off.
@@ -349,31 +465,67 @@ impl TitleBar {
         let has_shader = BorderRenderElement::has_shader(ctx.renderer);
         let renderer = ctx.as_gles().renderer;
 
-        // Window controls, right to left.
+        // Window controls. At rest they are quiet, in the secondary text color; the hovered one
+        // turns to the text color over its lens.
+        let lens_alpha = if self.lens_button.is_some() {
+            self.lens_alpha.value()
+        } else {
+            0.
+        };
         let mut icons = self.icons.borrow_mut();
-        if let Some(textures) = icons.get(renderer, scale, color) {
-            for (idx, texture) in textures.iter().enumerate() {
-                let rect = button_rect(self.width, idx);
-                let size = texture.logical_size();
-                let loc = rect.loc + (rect.size.to_point() - size.to_point()).downscale(2.);
-                let loc = round_point(location + loc, scale);
-                push_texture(texture.clone(), loc, push);
+        let mut icons_hover = self.icons_hover.borrow_mut();
+        let mut lens = self.lens.borrow_mut();
+        let rest = icons.get(renderer, scale, palette.secondary_text, None);
+        let rest = rest.cloned();
+        let hover = (lens_alpha > 0.)
+            .then(|| icons_hover.get(renderer, scale, palette.text, palette.glow))
+            .flatten()
+            .cloned();
+        for (idx, button) in BUTTONS.iter().enumerate() {
+            let rect = button_rect(self.width, idx);
+            let center = rect.loc + rect.size.to_point().downscale(2.);
+            let at = |size: Size<f64, Logical>| {
+                round_point(location + center - size.to_point().downscale(2.), scale)
+            };
+
+            let hovered = self.lens_button == Some(*button) && lens_alpha > 0.;
+            let alpha = if hovered { lens_alpha as f32 } else { 0. };
+
+            if let Some(hover) = &hover {
+                if hovered {
+                    let texture = &hover.icons[idx];
+                    push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
+                    if let Some(glow) = &hover.glows {
+                        let texture = &glow[idx];
+                        push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
+                    }
+                }
+            }
+            if let Some(rest) = &rest {
+                if alpha < 1. {
+                    let texture = &rest.icons[idx];
+                    push_texture(
+                        texture.clone(),
+                        at(texture.logical_size()),
+                        1. - alpha,
+                        push,
+                    );
+                }
+            }
+            if hovered {
+                let lens_style = if self.lens_pressed {
+                    palette.lens_pressed
+                } else {
+                    palette.lens
+                };
+                if let Some(texture) = lens.get(renderer, scale, lens_style) {
+                    push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
+                }
             }
         }
         drop(icons);
-
-        // Highlight behind the hovered or pressed control.
-        if let Some((button, _)) = self.controls.highlighted() {
-            if has_shader {
-                let idx = BUTTONS.iter().position(|b| *b == button).unwrap();
-                let rect = button_rect(self.width, idx);
-                let size = Size::from((HIGHLIGHT_SIZE, HIGHLIGHT_SIZE));
-                let loc = rect.loc + (rect.size.to_point() - size.to_point()).downscale(2.);
-                let loc = round_point(location + loc, scale);
-                let elem = self.highlight.clone().with_location(loc);
-                push(TitleBarRenderElement::Tint(elem));
-            }
-        }
+        drop(icons_hover);
+        drop(lens);
 
         // Centered title.
         if let Some(title) = title {
@@ -384,7 +536,7 @@ impl TitleBar {
                 let loc =
                     (Size::from((self.width, HEIGHT)).to_point() - size.to_point()).downscale(2.);
                 let loc = round_point(location + loc, scale);
-                push_texture(texture, loc, push);
+                push_texture(texture, loc, 1., push);
             }
         }
 
@@ -418,12 +570,6 @@ impl TitleBar {
     }
 }
 
-impl Default for TitleBar {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 fn round_point(point: Point<f64, Logical>, scale: f64) -> Point<f64, Logical> {
     Point::from((
         round_logical_in_physical(scale, point.x),
@@ -434,12 +580,13 @@ fn round_point(point: Point<f64, Logical>, scale: f64) -> Point<f64, Logical> {
 fn push_texture(
     texture: TextureBuffer<GlesTexture>,
     location: Point<f64, Logical>,
+    alpha: f32,
     push: &mut dyn FnMut(TitleBarRenderElement),
 ) {
     let elem = TextureRenderElement::from_texture_buffer(
         texture,
         location,
-        1.,
+        alpha,
         None,
         None,
         Kind::Unspecified,
@@ -577,12 +724,20 @@ fn draw_title(
     Ok((surface, natural_width_logical, ellipsized))
 }
 
-/// Cached window control icons, in [`BUTTONS`] order.
+/// Window control icons, in [`BUTTONS`] order, and their glows if they have one.
+#[derive(Debug, Clone)]
+struct Icons {
+    icons: [TextureBuffer<GlesTexture>; 3],
+    glows: Option<[TextureBuffer<GlesTexture>; 3]>,
+}
+
+/// Cached window control icons.
 #[derive(Debug, Default)]
 struct IconTextures {
     scale: f64,
     color: Color,
-    textures: Option<Option<[TextureBuffer<GlesTexture>; 3]>>,
+    glow: Option<Color>,
+    textures: Option<Option<Icons>>,
 }
 
 impl IconTextures {
@@ -591,28 +746,180 @@ impl IconTextures {
         renderer: &mut GlesRenderer,
         scale: f64,
         color: Color,
-    ) -> Option<&[TextureBuffer<GlesTexture>; 3]> {
-        if self.scale != scale || self.color != color {
+        glow: Option<Color>,
+    ) -> Option<&Icons> {
+        if self.scale != scale || self.color != color || self.glow != glow {
             self.textures = None;
             self.scale = scale;
             self.color = color;
+            self.glow = glow;
         }
 
         self.textures
             .get_or_insert_with(|| {
-                let mut render = |button| {
-                    render_icon(renderer, button, scale, color)
+                let mut render = |surface: anyhow::Result<ImageSurface>| {
+                    surface
+                        .and_then(|surface| upload(renderer, surface, scale))
                         .map_err(|err| debug!("error rendering a title bar icon: {err:?}"))
                         .ok()
                 };
-                Some([
-                    render(BUTTONS[0])?,
-                    render(BUTTONS[1])?,
-                    render(BUTTONS[2])?,
-                ])
+                let icons = [
+                    render(draw_icon(BUTTONS[0], scale, color))?,
+                    render(draw_icon(BUTTONS[1], scale, color))?,
+                    render(draw_icon(BUTTONS[2], scale, color))?,
+                ];
+                let glows = match glow {
+                    Some(glow) => Some([
+                        render(draw_glow(BUTTONS[0], scale, glow))?,
+                        render(draw_glow(BUTTONS[1], scale, glow))?,
+                        render(draw_glow(BUTTONS[2], scale, glow))?,
+                    ]),
+                    None => None,
+                };
+                Some(Icons { icons, glows })
             })
             .as_ref()
     }
+}
+
+/// Cached hover lens.
+#[derive(Debug, Default)]
+struct LensTextures {
+    scale: f64,
+    lens: Option<Lens>,
+    texture: Option<Option<TextureBuffer<GlesTexture>>>,
+}
+
+impl LensTextures {
+    fn get(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        scale: f64,
+        lens: Lens,
+    ) -> Option<&TextureBuffer<GlesTexture>> {
+        if self.scale != scale || self.lens != Some(lens) {
+            self.texture = None;
+            self.scale = scale;
+            self.lens = Some(lens);
+        }
+
+        self.texture
+            .get_or_insert_with(|| {
+                draw_lens(lens, scale)
+                    .and_then(|surface| upload(renderer, surface, scale))
+                    .map_err(|err| debug!("error rendering the title bar lens: {err:?}"))
+                    .ok()
+            })
+            .as_ref()
+    }
+}
+
+/// Draws the round hover lens, `LENS_SIZE` logical pixels wide.
+fn draw_lens(lens: Lens, scale: f64) -> anyhow::Result<ImageSurface> {
+    let size: i32 = to_physical_precise_round(scale, LENS_SIZE);
+    ensure!(size > 0);
+
+    let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
+    let cr = cairo::Context::new(&surface)?;
+    let r = f64::from(size) / 2.;
+
+    let set_stop = |gradient: &cairo::RadialGradient, offset: f64, color: Color| {
+        let [r, g, b, a] = color.to_array_unpremul();
+        gradient.add_color_stop_rgba(offset, r.into(), g.into(), b.into(), a.into());
+    };
+    let mix = |from: Color, to: Color, t: f32| {
+        let [r0, g0, b0, a0] = from.to_array_unpremul();
+        let [r1, g1, b1, a1] = to.to_array_unpremul();
+        let lerp = |x: f32, y: f32| x + (y - x) * t;
+        Color::new_unpremul(lerp(r0, r1), lerp(g0, g1), lerp(b0, b1), lerp(a0, a1))
+    };
+
+    // A soft light: brightest in the middle, falling off faster toward the edge.
+    let gradient = cairo::RadialGradient::new(r, r, 0., r, r, r);
+    set_stop(&gradient, 0., lens.center);
+    set_stop(&gradient, 0.5, mix(lens.center, lens.edge, 0.35));
+    set_stop(&gradient, 1., lens.edge);
+    cr.arc(r, r, r, 0., 2. * PI);
+    cr.set_source(&gradient)?;
+    cr.fill()?;
+
+    if let Some((center, edge)) = lens.shade {
+        let gradient = cairo::RadialGradient::new(r, r, 0., r, r, r);
+        set_stop(&gradient, 0., center);
+        set_stop(&gradient, 1., edge);
+        cr.arc(r, r, r, 0., 2. * PI);
+        cr.set_source(&gradient)?;
+        cr.fill()?;
+    }
+
+    // A faint rim, half a pixel inside the edge.
+    let width = scale.min(f64::from(size) / 4.);
+    cr.arc(r, r, r - width / 2., 0., 2. * PI);
+    let [cr_r, cr_g, cr_b, cr_a] = lens.rim.to_array_unpremul();
+    cr.set_source_rgba(cr_r.into(), cr_g.into(), cr_b.into(), cr_a.into());
+    cr.set_line_width(width);
+    cr.stroke()?;
+
+    drop(cr);
+    Ok(surface)
+}
+
+/// Draws a soft glow around an icon, into an image like [`draw_icon`]'s.
+fn draw_glow(button: TitleBarButton, scale: f64, color: Color) -> anyhow::Result<ImageSurface> {
+    let size: i32 = to_physical_precise_round(scale, ICON_SIZE);
+    ensure!(size > 0);
+
+    let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
+    let cr = cairo::Context::new(&surface)?;
+    let (grid_scale, _) = icon_transform(&cr, button, scale, size);
+
+    // Wide, faint strokes stacked up approximate a blur that fades away from the icon.
+    cr.set_line_cap(LineCap::Round);
+    cr.set_line_join(LineJoin::Round);
+    let [r, g, b, a] = color.to_array_unpremul();
+    for i in 1..=4 {
+        draw_feather_icon(&cr, button);
+        let width = ICON_STROKE + f64::from(i) * 1.2;
+        cr.set_line_width(width * scale / grid_scale);
+        cr.set_source_rgba(r.into(), g.into(), b.into(), f64::from(a) * 0.2);
+        cr.stroke()?;
+    }
+
+    drop(cr);
+    Ok(surface)
+}
+
+/// Physical stroke width and shape size of the icons at `scale`, snapped for crisp lines.
+fn icon_metrics(scale: f64) -> (f64, f64) {
+    let stroke = (ICON_STROKE * scale).round().max(1.);
+    // An even size, so the shape's edges land on the same kind of pixel position as its center.
+    let glyph = 2. * (ICON_GLYPH * scale / 2.).round();
+    (stroke, glyph)
+}
+
+/// Scales and centers the 24-unit Feather grid so the icon's shape is `ICON_GLYPH` wide.
+///
+/// Thin lines blur when they straddle two pixels, so the center is snapped: to a pixel center
+/// for an odd stroke width, to a pixel edge for an even one. Then the minus, the square's sides
+/// and the stroke all cover whole pixels.
+///
+/// Returns the grid scale and the physical stroke width.
+fn icon_transform(
+    cr: &cairo::Context,
+    button: TitleBarButton,
+    scale: f64,
+    size: i32,
+) -> (f64, f64) {
+    let (stroke, glyph) = icon_metrics(scale);
+    let grid_scale = glyph / feather_extent(button);
+    let mut center = (f64::from(size) / 2.).floor();
+    if stroke % 2. == 1. {
+        center += 0.5;
+    }
+    cr.translate(center, center);
+    cr.scale(grid_scale, grid_scale);
+    cr.translate(-12., -12.);
+    (grid_scale, stroke)
 }
 
 /// Size of a Feather icon's shape on its 24-unit grid, between stroke centers.
@@ -663,16 +970,11 @@ fn draw_icon(button: TitleBarButton, scale: f64, color: Color) -> anyhow::Result
     let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
     let cr = cairo::Context::new(&surface)?;
 
-    // Scale the Feather shape around its center so that it is ICON_GLYPH wide.
-    let grid_scale = ICON_GLYPH * scale / feather_extent(button);
-    let center = f64::from(size) / 2.;
-    cr.translate(center, center);
-    cr.scale(grid_scale, grid_scale);
-    cr.translate(-12., -12.);
+    let (grid_scale, stroke) = icon_transform(&cr, button, scale, size);
     draw_feather_icon(&cr, button);
 
-    // Keep the stroke at 2 logical pixels whatever the scaling.
-    cr.set_line_width(ICON_STROKE * scale / grid_scale);
+    // Keep the stroke at ICON_STROKE logical pixels (snapped) whatever the scaling.
+    cr.set_line_width(stroke / grid_scale);
     cr.set_line_cap(LineCap::Round);
     cr.set_line_join(LineJoin::Round);
     let [r, g, b, a] = color.to_array_unpremul();
@@ -681,18 +983,6 @@ fn draw_icon(button: TitleBarButton, scale: f64, color: Color) -> anyhow::Result
 
     drop(cr);
     Ok(surface)
-}
-
-fn render_icon(
-    renderer: &mut GlesRenderer,
-    button: TitleBarButton,
-    scale: f64,
-    color: Color,
-) -> anyhow::Result<TextureBuffer<GlesTexture>> {
-    let _span = tracy_client::span!("title_bar::render_icon");
-
-    let surface = draw_icon(button, scale, color)?;
-    upload(renderer, surface, scale)
 }
 
 /// Uploads a cairo image as a texture.
@@ -728,11 +1018,11 @@ mod tests {
 
     #[test]
     fn controls_sit_on_the_right_in_order() {
-        // Right padding 17, then x, square and minus, 38 wide each: the close icon's center is
-        // 36 from the edge.
-        let close = WIDTH - 36.;
-        let maximize = close - 38.;
-        let minimize = maximize - 38.;
+        // 24 px lenses in a 6 px frame, 4 px apart: the close icon's center is 18 from the edge,
+        // like its center is 18 from the bar's top.
+        let close = WIDTH - 18.;
+        let maximize = close - 28.;
+        let minimize = maximize - 28.;
 
         let button = |b| Some(TitleBarHit::Button(b));
         assert_eq!(hit_at(close, 18.), button(TitleBarButton::Close));
@@ -745,7 +1035,7 @@ mod tests {
         assert_eq!(hit_at(0., 0.), Some(TitleBarHit::Drag));
         assert_eq!(hit_at(WIDTH / 2., 18.), Some(TitleBarHit::Drag));
         // The padding right of the close button drags too.
-        assert_eq!(hit_at(WIDTH - 8., 18.), Some(TitleBarHit::Drag));
+        assert_eq!(hit_at(WIDTH - 2., 18.), Some(TitleBarHit::Drag));
     }
 
     #[test]
@@ -758,8 +1048,8 @@ mod tests {
 
     #[test]
     fn title_never_runs_into_the_controls() {
-        // 17 + 3 × 38 + 8 = 139 on each side, since the title stays centered.
-        assert_eq!(max_title_width(800.), 800. - 278.);
+        // 4 + 3 × 28 + 12 = 100 on each side, since the title stays centered.
+        assert_eq!(max_title_width(800.), 800. - 200.);
         assert_eq!(max_title_width(200.), 0.);
     }
 
@@ -773,7 +1063,7 @@ mod tests {
                 // ARGB32 is native-endian; alpha is the high byte.
                 let px = &data[(y * stride + x * 4) as usize..][..4];
                 let alpha = u32::from_ne_bytes(px.try_into().unwrap()) >> 24;
-                if alpha > 127 {
+                if alpha > 0 {
                     x0 = x0.min(x);
                     y0 = y0.min(y);
                     x1 = x1.max(x);
@@ -800,8 +1090,9 @@ mod tests {
                 widths.push(w);
             }
 
-            // 8 px shape plus the 2 px stroke.
-            let expected = (10. * scale).round() as i32;
+            // The shape plus the stroke: 11 px at scale 1.
+            let (stroke, glyph) = icon_metrics(scale);
+            let expected = (glyph + stroke) as i32;
             for w in widths {
                 assert!((w - expected).abs() <= 1, "width {w}, expected {expected}");
             }
@@ -859,7 +1150,19 @@ mod tests {
                 for button in BUTTONS {
                     let icon = draw_icon(button, scale, palette.text).unwrap();
                     save(&format!("icon-{button:?}-{mode}-{scale}"), icon);
+                    let icon = draw_icon(button, scale, palette.secondary_text).unwrap();
+                    save(&format!("rest-{button:?}-{mode}-{scale}"), icon);
+                    if let Some(glow) = palette.glow {
+                        let glow = draw_glow(button, scale, glow).unwrap();
+                        save(&format!("glow-{button:?}-{mode}-{scale}"), glow);
+                    }
                 }
+                save(
+                    &format!("lens-{mode}-{scale}"),
+                    draw_lens(palette.lens, scale).unwrap(),
+                );
+                let pressed = draw_lens(palette.lens_pressed, scale).unwrap();
+                save(&format!("lens-pressed-{mode}-{scale}"), pressed);
             }
         }
     }

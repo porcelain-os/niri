@@ -98,20 +98,20 @@ fn window_without_decoration_protocol_has_no_title_bar() {
 fn title_bar_hits() {
     let (mut f, _, _) = open_window(Some(Mode::ServerSide));
 
-    // The bar spans x 560..1360 and y 222..258. Controls sit on the right, 38 px apart, the
-    // close icon's center 36 px from the edge.
+    // The bar spans x 560..1360 and y 222..258. Controls sit on the right, 28 px apart, the
+    // close icon's center 18 px from the edge.
     let y = 240.;
     let button = |b| Some(TitleBarHit::Button(b));
     assert_eq!(
-        title_bar_hit(&mut f, 1360. - 36., y),
+        title_bar_hit(&mut f, 1360. - 18., y),
         button(TitleBarButton::Close)
     );
     assert_eq!(
-        title_bar_hit(&mut f, 1360. - 74., y),
+        title_bar_hit(&mut f, 1360. - 46., y),
         button(TitleBarButton::Maximize)
     );
     assert_eq!(
-        title_bar_hit(&mut f, 1360. - 112., y),
+        title_bar_hit(&mut f, 1360. - 74., y),
         button(TitleBarButton::Minimize)
     );
     assert_eq!(title_bar_hit(&mut f, 960., y), Some(TitleBarHit::Drag));
@@ -375,10 +375,10 @@ fn hovering_a_control_highlights_it() {
     let (mut f, _, _) = open_window(Some(Mode::ServerSide));
     let y = 240.;
 
-    move_pointer(&mut f, 1360. - 36., y);
+    move_pointer(&mut f, 1360. - 18., y);
     assert_eq!(controls(&mut f).hovered, Some(TitleBarButton::Close));
 
-    move_pointer(&mut f, 1360. - 112., y);
+    move_pointer(&mut f, 1360. - 74., y);
     assert_eq!(controls(&mut f).hovered, Some(TitleBarButton::Minimize));
 
     // The title area and the window body highlight nothing.
@@ -395,7 +395,7 @@ fn pressing_a_control_acts_on_release() {
     let y = 240.;
 
     // Press maximize: it looks pressed.
-    move_pointer(&mut f, 1360. - 74., y);
+    move_pointer(&mut f, 1360. - 46., y);
     left_button(&mut f, true);
     let held = ControlsState {
         hovered: Some(TitleBarButton::Maximize),
@@ -417,7 +417,7 @@ fn sliding_off_a_pressed_control_cancels_it() {
     let _ = f.client(id).window(&surface).recent_configures();
     let y = 240.;
 
-    move_pointer(&mut f, 1360. - 74., y);
+    move_pointer(&mut f, 1360. - 46., y);
     left_button(&mut f, true);
 
     // Slide to the title: maximize no longer looks pressed.
@@ -431,4 +431,37 @@ fn sliding_off_a_pressed_control_cancels_it() {
     assert_eq!(controls(&mut f), ControlsState::default());
     let configures = f.client(id).window(&surface).format_recent_configures();
     assert!(!configures.contains("Maximized"), "{configures}");
+}
+
+// Dragging by the title bar.
+
+#[test]
+fn dragging_the_title_bar_keeps_the_grab_point() {
+    let (mut f, id, _) = open_window(Some(Mode::ServerSide));
+    let output = f.niri_output(1);
+    let window = f.niri().layout.windows().next().unwrap().1.window.clone();
+
+    // Grab the bar 8 px from its top (the window itself starts 36 px down), and move right.
+    let start = Point::from((960., 230.));
+    let layout = &mut f.niri().layout;
+    assert!(layout.interactive_move_begin(window.clone(), &output, start));
+    for step in 1..=4 {
+        let delta: Point<f64, smithay::utils::Logical> = Point::from((25., 0.));
+        let pos = start + Point::from((25. * f64::from(step), 0.));
+        f.niri()
+            .layout
+            .interactive_move_update(&window, delta, output.clone(), pos);
+        // Let the window slide to where the move puts it, as it would on screen.
+        f.niri_complete_animations();
+    }
+    f.niri().layout.interactive_move_end(&window);
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+
+    // The window moved with the pointer and nothing else: it didn't jump to put the window's
+    // top edge under the pointer.
+    let layout = only_window_layout(&mut f);
+    let (x, y) = layout.tile_pos_in_workspace_view.unwrap();
+    assert!(x > 600., "moved right: {x}");
+    assert_eq!(y, 222.);
 }

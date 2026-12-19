@@ -3885,9 +3885,13 @@ impl<W: LayoutElement> Layout<W> {
         let pointer_offset_within_window =
             start_pos_within_output - tile_pos - window_offset.upscale(zoom);
         let window_size = tile.window_size().upscale(zoom);
+        // Porcelain: a compositor-drawn title bar sits above the window. Let the grab point stay
+        // on it, instead of clamping it to the window's top edge, which made the window jump down
+        // under the pointer when a drag started on the bar.
+        let min_y = -window_offset.y.max(0.) * zoom / window_size.h;
         let pointer_ratio_within_window = (
             f64::clamp(pointer_offset_within_window.x / window_size.w, 0., 1.),
-            f64::clamp(pointer_offset_within_window.y / window_size.h, 0., 1.),
+            f64::clamp(pointer_offset_within_window.y / window_size.h, min_y, 1.),
         );
 
         self.interactive_move = Some(InteractiveMoveState::Starting {
