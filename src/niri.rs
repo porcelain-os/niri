@@ -329,6 +329,8 @@ pub struct Niri {
     /// Porcelain: the title bar control under the pointer, and the one held down.
     pub title_bar_hover: Option<(Window, crate::layout::title_bar::TitleBarButton)>,
     pub title_bar_pressed: Option<(Window, crate::layout::title_bar::TitleBarButton)>,
+    /// Porcelain: the window whose invisible resize band the pointer is on, and its edges.
+    pub resize_band_hover: Option<(Window, crate::utils::ResizeEdge)>,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
     pub keyboard_focus: KeyboardFocus,
@@ -2566,6 +2568,7 @@ impl Niri {
             suppressed_buttons: HashSet::new(),
             title_bar_hover: None,
             title_bar_pressed: None,
+            resize_band_hover: None,
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
             presentation_state,
@@ -3302,6 +3305,28 @@ impl Niri {
         self.window_under(pos)?;
         let (output, pos_within_output) = self.output_under(pos)?;
         self.layout.title_bar_under(output, pos_within_output)
+    }
+
+    /// Porcelain: the window whose invisible resize band is under the position, if any.
+    ///
+    /// Layer surfaces (the bar, the launcher) and windows above the band win.
+    pub fn resize_band_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(Window, crate::utils::ResizeEdge)> {
+        let (output, pos_within_output) = self.output_under(pos)?;
+        let (id, edges) = self.layout.resize_band_under(output, pos_within_output)?;
+
+        let under = self.contents_under(pos);
+        if under.layer.is_some() {
+            return None;
+        }
+        if let Some((window, _)) = &under.window {
+            if *window != id {
+                return None;
+            }
+        }
+        Some((id, edges))
     }
 
     /// Returns contents under the given point.

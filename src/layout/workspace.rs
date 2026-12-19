@@ -1821,6 +1821,26 @@ impl<W: LayoutElement> Workspace<W> {
             })
     }
 
+    /// Porcelain: the window whose invisible resize band is under a point, and the edges it
+    /// resizes.
+    pub fn resize_band_under(&self, pos: Point<f64, Logical>) -> Option<(W::Id, ResizeEdge)> {
+        for (tile, tile_pos, visible) in self.tiles_with_render_positions() {
+            if !visible {
+                continue;
+            }
+
+            let pos_within_tile = pos - tile_pos;
+            if let Some(edges) = tile.resize_band_edges(pos_within_tile) {
+                return Some((tile.window().id().clone(), edges));
+            }
+            // A window above covers the point: the bands of windows below don't reach through.
+            if tile.hit(pos_within_tile).is_some() {
+                return None;
+            }
+        }
+        None
+    }
+
     /// Porcelain: what a point hits on a compositor-drawn title bar, if anything.
     pub fn title_bar_under(
         &self,

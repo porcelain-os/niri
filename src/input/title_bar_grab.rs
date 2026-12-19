@@ -9,7 +9,7 @@
 use smithay::backend::input::ButtonState;
 use smithay::desktop::Window;
 use smithay::input::pointer::{
-    AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+    AxisFrame, ButtonEvent, CursorImageStatus, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
     GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
     GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
     MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
@@ -18,6 +18,7 @@ use smithay::input::SeatHandler;
 use smithay::utils::{Logical, Point, Serial};
 
 use super::move_grab::MoveGrab;
+use super::resize_grab::ResizeGrab;
 use super::{PointerOrTouchStartData, DOUBLE_CLICK_TIME};
 use crate::layout::title_bar::{ControlsState, TitleBarButton, TitleBarHit};
 use crate::niri::State;
@@ -142,8 +143,75 @@ impl State {
     /// Called when the pointer moves or windows move under it. Does nothing (no redraw) unless the
     /// hovered control changes.
     pub fn update_title_bar_hover(&mut self) {
-        let location = self.niri.seat.get_pointer().unwrap().current_location();
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        let location = pointer.current_location();
+        let grabbed = pointer.is_grabbed();
         self.update_title_bar_hover_at(location);
+        if !grabbed {
+            self.update_resize_band_hover(location);
+        }
+    }
+
+    /// Porcelain: updates the resize band under the pointer, and the cursor with it.
+    fn update_resize_band_hover(&mut self, location: Point<f64, Logical>) {
+        let hover = if self.niri.pointer_visibility.is_visible() {
+            self.niri.resize_band_under(location)
+        } else {
+            None
+        };
+        if self.niri.resize_band_hover == hover {
+            return;
+        }
+
+        let image = match &hover {
+            Some((_, edges)) => CursorImageStatus::Named(edges.cursor_icon()),
+            None => CursorImageStatus::default_named(),
+        };
+        // Leaving the band onto a surface: the surface sets its own cursor on enter.
+        let left_band = hover.is_none();
+        self.niri.resize_band_hover = hover;
+        if !left_band || self.niri.pointer_contents.surface.is_none() {
+            self.niri.cursor_manager.set_cursor_image(image);
+            self.niri.queue_redraw_all();
+        }
+    }
+
+    /// Porcelain: handles a left-button press that may be on a window's resize band.
+    ///
+    /// Returns `true` if it started resizing the window.
+    pub(crate) fn on_resize_band_press(&mut self, button_code: u32, serial: Serial) -> bool {
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        if pointer.is_grabbed() {
+            return false;
+        }
+
+        let location = pointer.current_location();
+        let Some((window, edges)) = self.niri.resize_band_under(location) else {
+            return false;
+        };
+
+        self.niri.layout.activate_window(&window);
+        if !self
+            .niri
+            .layout
+            .interactive_resize_begin(window.clone(), edges)
+        {
+            return false;
+        }
+
+        let start_data = PointerGrabStartData {
+            focus: None,
+            button: button_code,
+            location,
+        };
+        let grab = ResizeGrab::new(start_data, window);
+        pointer.set_grab(self, grab, serial, Focus::Clear);
+        self.niri
+            .cursor_manager
+            .set_cursor_image(CursorImageStatus::Named(edges.cursor_icon()));
+        // FIXME: granular.
+        self.niri.queue_redraw_all();
+        true
     }
 
     /// Like [`Self::update_title_bar_hover`], with the pointer at `location`.

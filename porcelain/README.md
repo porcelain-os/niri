@@ -21,12 +21,17 @@ upstream.
   thin (1px) Feather minus, square and x icons on the right, scaled to look the
   same size (Feather's square is bigger than its x on its own grid) and snapped
   to whole pixels so thin lines stay crisp. The controls sit in a 6px frame:
-  24px round lenses, 6px from the bar's top, bottom and right edge, 4px apart.
-  At rest they are quiet (secondary text color); hovering fades in a soft glass
-  lens (150ms) and darkens the icon, with a soft glow on the icon in dark mode;
-  a held control's lens sits a little lower. Maximized windows keep their
-  corners (deck); only fullscreen squares them. Dragging by the bar keeps the
-  grab point under the pointer. It keeps the window's top
+  24px areas, 6px from the bar's top, bottom and right edge, 4px apart. At rest
+  they are quiet (secondary text color); hovering fades in (150ms) a soft
+  blurred glow around the icon's strokes, in the accent color (light) or white
+  (dark), and darkens the icon. No shapes behind it. A held control's glow
+  dims. Maximized windows keep their corners (deck); only fullscreen squares
+  them. Dragging by the bar keeps the grab point under the pointer.
+- Windows with this title bar resize from any edge or corner: an invisible
+  band reaches 6px outside the edges (2px inside), and the corners take the
+  16px radius. Apps that draw their own frame resize themselves.
+- Glass doesn't flicker when windows open or close: while a window is drawn
+  offscreen for the animation, its blur uses the blurred wallpaper (xray). It keeps the window's top
   corners. Drag moves the window, double-click maximizes, and the buttons act
   on release. Fullscreen hides the bar; maximized windows keep it. Code:
   `src/layout/title_bar.rs` (look and hit areas), `Tile` in

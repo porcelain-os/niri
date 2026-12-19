@@ -2888,8 +2888,13 @@ impl State {
                 && !is_overview_open
                 && !modifiers_from_state(mods).contains(mod_key.to_modifiers())
             {
-                if let Some(window) = self.niri.window_under_cursor().map(|m| m.window.clone()) {
-                    self.on_title_bar_press(&window, button_code, serial);
+                // Porcelain: the invisible band around windows with our title bar resizes them.
+                // The grab then gets this press like any other.
+                if !self.on_resize_band_press(button_code, serial) {
+                    if let Some(window) = self.niri.window_under_cursor().map(|m| m.window.clone())
+                    {
+                        self.on_title_bar_press(&window, button_code, serial);
+                    }
                 }
             }
 

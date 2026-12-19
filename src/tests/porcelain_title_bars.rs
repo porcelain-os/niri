@@ -9,7 +9,7 @@ use niri_config::Config;
 use niri_ipc::WindowLayout;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_server::Resource as _;
-use smithay::utils::Point;
+use smithay::utils::{Point, Size};
 use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Proxy as _;
 
@@ -464,4 +464,55 @@ fn dragging_the_title_bar_keeps_the_grab_point() {
     let (x, y) = layout.tile_pos_in_workspace_view.unwrap();
     assert!(x > 600., "moved right: {x}");
     assert_eq!(y, 222.);
+}
+
+// Resizing from the edges.
+
+#[test]
+fn the_band_around_a_window_resizes_it() {
+    use smithay::input::pointer::MotionEvent;
+    use smithay::utils::SERIAL_COUNTER;
+
+    const BTN_LEFT: u32 = 0x110;
+    let (mut f, _, _) = open_window(Some(Mode::ServerSide));
+
+    // Just outside the right edge (the tile spans x 560..1360): the band is under the pointer.
+    move_pointer(&mut f, 1363., 500.);
+    let state = f.niri_state();
+    let edges = state
+        .niri
+        .resize_band_hover
+        .as_ref()
+        .map(|(_, edges)| *edges);
+    assert_eq!(edges, Some(crate::utils::ResizeEdge::RIGHT));
+
+    // Press there and drag 100 px right.
+    assert!(state.on_resize_band_press(BTN_LEFT, SERIAL_COUNTER.next_serial()));
+    let pointer = state.niri.seat.get_pointer().unwrap();
+    for x in [1393., 1423., 1463.] {
+        let event = MotionEvent {
+            location: Point::from((x, 500.)),
+            serial: SERIAL_COUNTER.next_serial(),
+            time: 0,
+        };
+        pointer.motion(state, None, &event);
+    }
+    // The app is asked to be 100 px wider.
+    {
+        use crate::layout::LayoutElement as _;
+        let mapped = state.niri.layout.windows().next().unwrap().1;
+        assert_eq!(mapped.requested_size(), Some(Size::from((900, 600))));
+    }
+    left_button(&mut f, false);
+    assert!(!f.niri_state().niri.seat.get_pointer().unwrap().is_grabbed());
+}
+
+#[test]
+fn the_window_body_is_not_the_band() {
+    let (mut f, _, _) = open_window(Some(Mode::ServerSide));
+    move_pointer(&mut f, 960., 500.);
+    assert!(f.niri_state().niri.resize_band_hover.is_none());
+    // Far outside isn't either.
+    move_pointer(&mut f, 1380., 500.);
+    assert!(f.niri_state().niri.resize_band_hover.is_none());
 }

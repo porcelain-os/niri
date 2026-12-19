@@ -1584,6 +1584,19 @@ impl<W: LayoutElement> Monitor<W> {
         ws.resize_edges_under(pos_within_output - geo.loc)
     }
 
+    /// Porcelain: the window whose invisible resize band is under a point, if any.
+    pub fn resize_band_under(
+        &self,
+        pos_within_output: Point<f64, Logical>,
+    ) -> Option<(W::Id, ResizeEdge)> {
+        if self.overview_progress.is_some() {
+            return None;
+        }
+
+        let (ws, geo) = self.workspace_under(pos_within_output)?;
+        ws.resize_band_under(pos_within_output - geo.loc)
+    }
+
     /// Porcelain: what a point hits on a compositor-drawn title bar, if anything.
     pub fn title_bar_under(
         &self,
