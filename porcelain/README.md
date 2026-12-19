@@ -13,6 +13,26 @@ upstream.
   `compute_open_floating` in `src/window/mod.rs`, tests in
   `src/tests/porcelain.rs`. Upstream's tests run with tiling (see
   `Fixture::with_config`), so they keep passing unchanged.
+- Title bars for apps that use server-side decorations (Qt, Electron,
+  Xwayland through xwayland-satellite). Every client sees xdg-decoration, and
+  we honor what the app asks for. Apps that draw their own bar (GTK,
+  libadwaita) keep it, so a window never shows two. The bar follows the design
+  deck: glass (blur plus white tint), a centered Red Hat Display title, and
+  Feather minus, square and x icons on the right. It keeps the window's top
+  corners. Drag moves the window, double-click maximizes, and the buttons act
+  on release. Fullscreen hides the bar; maximized windows keep it. Code:
+  `src/layout/title_bar.rs` (look and hit areas), `Tile` in
+  `src/layout/tile.rs` (sizes) and `src/input/title_bar_grab.rs` (clicks).
+- Minimize. A minimized window stays hidden in the floating layout; tiled and
+  maximized windows float first. It comes back when activated: Alt+Tab, a dock
+  through wlr-foreign-toplevel (which also reports the Minimized state), or the
+  app itself. Apps' own minimize buttons work too, because we advertise the
+  xdg-shell minimize capability.
+- Settings for what the compositor draws itself:
+  `porcelain { dark-mode; reduce-transparency; }`. Light mode with glass is the
+  default. Reduce transparency draws the deck's solid color with no blur.
+- Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
+  client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no
   hotkey overlay at login. A config can still turn either back on.
 

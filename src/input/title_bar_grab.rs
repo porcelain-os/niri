@@ -102,8 +102,7 @@ impl State {
     fn on_title_bar_button(&mut self, window: &Window, button: TitleBarButton) {
         match button {
             TitleBarButton::Minimize => {
-                // PENDING-MINIMIZE
-                let _ = window;
+                self.niri.layout.minimize_window(window);
             }
             TitleBarButton::Maximize => {
                 self.niri.layout.toggle_maximized(window);

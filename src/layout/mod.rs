@@ -323,6 +323,17 @@ pub trait LayoutElement {
         None
     }
 
+    /// Porcelain: whether the window is minimized.
+    ///
+    /// A minimized window stays in the floating layout, hidden and unfocusable, until it is
+    /// activated again (Alt+Tab, the dock, or an app's own activation request).
+    fn is_minimized(&self) -> bool {
+        false
+    }
+
+    /// Porcelain: minimizes or restores the window.
+    fn set_minimized(&mut self, _minimized: bool) {}
+
     fn is_child_of(&self, parent: &Self) -> bool;
 
     fn rules(&self) -> &ResolvedWindowRules;
@@ -3609,6 +3620,22 @@ impl<W: LayoutElement> Layout<W> {
         for ws in self.workspaces_mut() {
             if ws.has_window(id) {
                 ws.toggle_maximized(id);
+                return;
+            }
+        }
+    }
+
+    /// Porcelain: minimizes a window. Activating it restores it.
+    pub fn minimize_window(&mut self, id: &W::Id) {
+        if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+            if move_.tile.window().id() == id {
+                return;
+            }
+        }
+
+        for ws in self.workspaces_mut() {
+            if ws.has_window(id) {
+                ws.minimize_window(id);
                 return;
             }
         }

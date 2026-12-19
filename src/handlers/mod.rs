@@ -74,7 +74,7 @@ use smithay::{
 
 pub use crate::handlers::xdg_shell::KdeDecorationsModeState;
 use crate::layout::workspace::WorkspaceId;
-use crate::layout::ActivateWindow;
+use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{DndIcon, NewClient, State};
 use crate::protocols::ext_workspace::{self, ExtWorkspaceHandler, ExtWorkspaceManagerState};
 use crate::protocols::foreign_toplevel::{
@@ -549,6 +549,27 @@ impl ForeignToplevelHandler for State {
     fn close(&mut self, wl_surface: WlSurface) {
         if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&wl_surface) {
             mapped.toplevel().send_close();
+        }
+    }
+
+    // Porcelain: a dock or taskbar minimizes a window.
+    fn set_minimized(&mut self, wl_surface: WlSurface) {
+        if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&wl_surface) {
+            let window = mapped.window.clone();
+            self.niri.layout.minimize_window(&window);
+            self.niri.queue_redraw_all();
+        }
+    }
+
+    // Porcelain: restoring a minimized window also focuses it, like on a Mac.
+    fn unset_minimized(&mut self, wl_surface: WlSurface) {
+        let is_minimized = self
+            .niri
+            .layout
+            .find_window_and_output(&wl_surface)
+            .is_some_and(|(mapped, _)| mapped.is_minimized());
+        if is_minimized {
+            self.activate(wl_surface);
         }
     }
 

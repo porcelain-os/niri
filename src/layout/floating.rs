@@ -375,6 +375,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
         self.tiles.iter().position(|tile| tile.window().id() == id)
     }
 
+    // Porcelain: only the invariant checks use this now.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn contains(&self, id: &W::Id) -> bool {
         self.idx_of(id).is_some()
     }
@@ -433,7 +435,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
         win.request_size_once(size, true);
 
-        if activate || self.tiles.is_empty() {
+        // Porcelain: also activate when every other window is minimized.
+        if activate || self.active_window_id.is_none() {
             self.active_window_id = Some(win.id().clone());
         }
 
@@ -511,11 +514,14 @@ impl<W: LayoutElement> FloatingSpace<W> {
         let mut tile = self.tiles.remove(idx);
         let data = self.data.remove(idx);
 
-        if self.tiles.is_empty() {
-            self.active_window_id = None;
-        } else if Some(tile.window().id()) == self.active_window_id.as_ref() {
+        // Porcelain: a window leaving the floating layout (to tiling, another workspace, an
+        // interactive move) is no longer minimized.
+        tile.window_mut().set_minimized(false);
+
+        if Some(tile.window().id()) == self.active_window_id.as_ref() {
             // The active tile was removed, make the topmost tile active.
-            self.active_window_id = Some(self.tiles[0].window().id().clone());
+            // Porcelain: the topmost tile that isn't minimized.
+            self.active_window_id = self.topmost_unminimized_id();
         }
 
         // Stop interactive resize.
@@ -562,9 +568,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
     }
 
     pub fn activate_window_without_raising(&mut self, id: &W::Id) -> bool {
-        if !self.contains(id) {
+        let Some(idx) = self.idx_of(id) else {
             return false;
-        }
+        };
+
+        // Porcelain: activating a minimized window restores it.
+        self.tiles[idx].window_mut().set_minimized(false);
 
         self.active_window_id = Some(id.clone());
         true
@@ -575,11 +584,48 @@ impl<W: LayoutElement> FloatingSpace<W> {
             return false;
         };
 
+        // Porcelain: activating a minimized window restores it.
+        self.tiles[idx].window_mut().set_minimized(false);
+
         self.raise_window(idx, 0);
         self.active_window_id = Some(id.clone());
         self.bring_up_descendants_of(0);
 
         true
+    }
+
+    /// Porcelain: hides a window until it is activated again.
+    ///
+    /// Returns `false` if the window isn't in the floating layout.
+    pub fn minimize_window(&mut self, id: &W::Id) -> bool {
+        let Some(idx) = self.idx_of(id) else {
+            return false;
+        };
+
+        self.tiles[idx].window_mut().set_minimized(true);
+
+        if self
+            .interactive_resize
+            .as_ref()
+            .is_some_and(|resize| &resize.window == id)
+        {
+            self.interactive_resize = None;
+        }
+
+        // Focus moves to the topmost window that is still visible.
+        if self.active_window_id.as_ref() == Some(id) {
+            self.active_window_id = self.topmost_unminimized_id();
+        }
+
+        true
+    }
+
+    /// Porcelain: the topmost window that isn't minimized.
+    fn topmost_unminimized_id(&self) -> Option<W::Id> {
+        self.tiles
+            .iter()
+            .find(|tile| !tile.window().is_minimized())
+            .map(|tile| tile.window().id().clone())
     }
 
     fn raise_window(&mut self, from_idx: usize, to_idx: usize) {
@@ -847,6 +893,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
         let result = zip(&self.tiles, &self.data)
             .filter(|(tile, _)| tile.window().id() != active_id)
+            // Porcelain: minimized windows can't be focused.
+            .filter(|(tile, _)| !tile.window().is_minimized())
             .map(|(tile, data)| (tile, distance(center, data.center())))
             .filter(|(_, dist)| *dist > 0.)
             .min_by(|(_, dist_a), (_, dist_b)| f64::total_cmp(dist_a, dist_b));
@@ -1075,6 +1123,11 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
         let active = self.active_window_id.clone();
         for (tile, tile_pos) in self.tiles_with_render_positions() {
+            // Porcelain: minimized windows are hidden.
+            if tile.window().is_minimized() {
+                continue;
+            }
+
             // For the active tile, draw the focus ring.
             let focus_ring = focus_ring && Some(tile.window().id()) == active.as_ref();
 
@@ -1375,8 +1428,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
         if let Some(id) = &self.active_window_id {
             assert!(!self.tiles.is_empty());
             assert!(self.contains(id), "active window must be present in tiles");
+            // Porcelain: minimized windows are never active.
+            let idx = self.idx_of(id).unwrap();
+            assert!(!self.tiles[idx].window().is_minimized());
         } else {
-            assert!(self.tiles.is_empty());
+            // Porcelain: no active window only when every window (if any) is minimized.
+            assert!(self.tiles.iter().all(|tile| tile.window().is_minimized()));
         }
 
         if let Some(resize) = &self.interactive_resize {

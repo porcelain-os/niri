@@ -1,4 +1,4 @@
-//! Porcelain: tests for compositor-drawn title bars.
+//! Porcelain: tests for compositor-drawn title bars and minimize.
 //!
 //! Windows that use server-side decorations get a 36 px title bar above them. Windows that draw
 //! their own (client-side decorations, or no decoration protocol at all, like GTK 4) don't.
@@ -8,8 +8,10 @@ use insta::assert_snapshot;
 use niri_config::Config;
 use niri_ipc::WindowLayout;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
+use smithay::reexports::wayland_server::Resource as _;
 use smithay::utils::Point;
 use wayland_client::protocol::wl_surface::WlSurface;
+use wayland_client::Proxy as _;
 
 use super::*;
 use crate::layout::title_bar::{TitleBarButton, TitleBarHit};
@@ -182,4 +184,135 @@ fn porcelain_config_section_parses() {
     let config = Config::default();
     assert!(!config.porcelain.dark_mode);
     assert!(!config.porcelain.reduce_transparency);
+}
+
+// Minimize.
+
+/// Opens another 800 × 600 window from client `id` and returns its surface.
+fn open_another_window(f: &mut Fixture, id: ClientId) -> WlSurface {
+    let window = f.client(id).create_window();
+    let surface = window.surface.clone();
+    window.commit();
+    f.roundtrip(id);
+
+    let window = f.client(id).window(&surface);
+    window.attach_new_buffer();
+    window.set_size(800, 600);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    surface
+}
+
+fn mapped_window(f: &mut Fixture, surface: &WlSurface) -> smithay::desktop::Window {
+    let niri = f.niri();
+    niri.layout
+        .windows()
+        .map(|(_, mapped)| mapped)
+        .find(|mapped| {
+            mapped.toplevel().wl_surface().id().protocol_id() == surface.id().protocol_id()
+        })
+        .unwrap()
+        .window
+        .clone()
+}
+
+fn is_minimized(f: &mut Fixture, window: &smithay::desktop::Window) -> bool {
+    use crate::layout::LayoutElement as _;
+    f.niri()
+        .layout
+        .windows()
+        .find(|(_, mapped)| mapped.window == *window)
+        .unwrap()
+        .1
+        .is_minimized()
+}
+
+fn focused(f: &mut Fixture) -> Option<smithay::desktop::Window> {
+    f.niri().layout.focus().map(|mapped| mapped.window.clone())
+}
+
+#[test]
+fn minimize_hides_the_window_and_activation_restores_it() {
+    let (mut f, id, first) = open_window(Some(Mode::ServerSide));
+    let second = open_another_window(&mut f, id);
+    let first = mapped_window(&mut f, &first);
+    let second = mapped_window(&mut f, &second);
+    assert_eq!(focused(&mut f), Some(second.clone()));
+
+    f.niri().layout.minimize_window(&second);
+    f.double_roundtrip(id);
+
+    // Focus moves to the window below, and the minimized one can't be clicked.
+    assert!(is_minimized(&mut f, &second));
+    assert_eq!(focused(&mut f), Some(first.clone()));
+    let output = f.niri_output(1);
+    let under = f
+        .niri()
+        .layout
+        .window_under(&output, Point::from((960., 540.)))
+        .map(|(mapped, _)| mapped.window.clone());
+    assert_eq!(under, Some(first.clone()));
+
+    // It still exists for Alt+Tab, the dock and IPC.
+    assert_eq!(f.niri().layout.windows().count(), 2);
+
+    // Activating it (Alt+Tab, the dock) brings it back on top, focused.
+    f.niri().layout.activate_window(&second);
+    f.double_roundtrip(id);
+    assert!(!is_minimized(&mut f, &second));
+    assert_eq!(focused(&mut f), Some(second));
+}
+
+#[test]
+fn minimizing_the_only_window_leaves_nothing_focused() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+    let window = mapped_window(&mut f, &surface);
+
+    f.niri().layout.minimize_window(&window);
+    f.double_roundtrip(id);
+
+    assert!(is_minimized(&mut f, &window));
+    assert_eq!(focused(&mut f), None);
+
+    // A new window takes focus as usual.
+    let new = open_another_window(&mut f, id);
+    let new = mapped_window(&mut f, &new);
+    assert_eq!(focused(&mut f), Some(new));
+    assert!(is_minimized(&mut f, &window));
+}
+
+#[test]
+fn minimizing_a_maximized_window_restores_it_floating() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+    let window = mapped_window(&mut f, &surface);
+
+    f.niri().layout.toggle_maximized(&window);
+    f.double_roundtrip(id);
+    let w = f.client(id).window(&surface);
+    w.set_size(1920, 1044);
+    w.ack_last_and_commit();
+    f.double_roundtrip(id);
+
+    f.niri().layout.minimize_window(&window);
+    f.double_roundtrip(id);
+    assert!(is_minimized(&mut f, &window));
+
+    f.niri().layout.activate_window(&window);
+    f.double_roundtrip(id);
+    assert!(!is_minimized(&mut f, &window));
+    let layout = only_window_layout(&mut f);
+    assert_eq!(layout.pos_in_scrolling_layout, None, "window should float");
+}
+
+#[test]
+fn app_minimize_button_minimizes() {
+    // An app's own (client-side) minimize button sends xdg_toplevel.set_minimized.
+    let (mut f, id, surface) = open_window(Some(Mode::ClientSide));
+    let window = mapped_window(&mut f, &surface);
+
+    f.client(id).window(&surface).xdg_toplevel.set_minimized();
+    f.double_roundtrip(id);
+
+    assert!(is_minimized(&mut f, &window));
+    assert_eq!(focused(&mut f), None);
 }
