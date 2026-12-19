@@ -19,7 +19,7 @@ use super::{
 use crate::animation::{Animation, Clock};
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::BackgroundEffectElement;
+use crate::render_helpers::background_effect::{BackgroundEffectElement, OffscreenGuard};
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
 use crate::render_helpers::damage::ExtraDamage;
@@ -33,7 +33,7 @@ use crate::render_helpers::xray::{Xray, XrayPos};
 use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::utils::transaction::Transaction;
 use crate::utils::{
-    baba_is_float_offset, round_logical_in_physical, round_logical_in_physical_max1,
+    baba_is_float_offset, round_logical_in_physical, round_logical_in_physical_max1, ResizeEdge,
 };
 
 /// Toplevel window with decorations.
@@ -1142,6 +1142,22 @@ impl<W: LayoutElement> Tile<W> {
         }
     }
 
+    /// Porcelain: which edges a point within the tile would resize, if it is on the invisible
+    /// resize band around the window.
+    ///
+    /// Only windows with a compositor-drawn title bar get the band: apps that draw their own
+    /// decorations have their own resize handles. Maximized and fullscreen windows have none.
+    pub fn resize_band_edges(&self, point: Point<f64, Logical>) -> Option<ResizeEdge> {
+        self.title_bar_height()?;
+        if !self.sizing_mode.is_normal() {
+            return None;
+        }
+
+        let point = point - self.bob_offset();
+        let size = self.tile_size();
+        resize_band_edges(size, point)
+    }
+
     /// Porcelain: what a point within the tile hits on the title bar, if anything.
     pub fn title_bar_hit(&self, point: Point<f64, Logical>) -> Option<TitleBarHit> {
         let height = self.title_bar_height()?;
@@ -1498,6 +1514,8 @@ impl<W: LayoutElement> Tile<W> {
         if let Some(open) = &self.open_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
+            // Porcelain: glass blurs the wallpaper while rendered offscreen.
+            let offscreen = OffscreenGuard::new();
             self.render_inner(
                 ctx.r(),
                 Point::new(0., 0.),
@@ -1505,6 +1523,7 @@ impl<W: LayoutElement> Tile<W> {
                 focus_ring,
                 &mut |elem| elements.push(elem),
             );
+            drop(offscreen);
             match open.render(
                 ctx.renderer,
                 &elements,
@@ -1525,6 +1544,7 @@ impl<W: LayoutElement> Tile<W> {
         } else if let Some(alpha) = &self.alpha_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
+            let offscreen = OffscreenGuard::new();
             self.render_inner(
                 ctx.r(),
                 Point::new(0., 0.),
@@ -1532,6 +1552,7 @@ impl<W: LayoutElement> Tile<W> {
                 focus_ring,
                 &mut |elem| elements.push(elem),
             );
+            drop(offscreen);
             match alpha.offscreen.render(ctx.renderer, scale, &elements) {
                 Ok((elem, _sync, data)) => {
                     let offset = elem.offset();
@@ -1575,6 +1596,10 @@ impl<W: LayoutElement> Tile<W> {
         xray_pos: XrayPos,
     ) -> TileRenderSnapshot {
         let _span = tracy_client::span!("Tile::render_snapshot");
+
+        // Porcelain: the snapshot is drawn from a texture (closing animation), so its glass
+        // blurs the wallpaper, like an opening window's.
+        let _offscreen = OffscreenGuard::new();
 
         let mut contents = Vec::new();
         self.render(
@@ -1715,5 +1740,83 @@ impl<W: LayoutElement> Tile<W> {
         let rounded = size.to_physical_precise_round(scale).to_logical(scale);
         assert_abs_diff_eq!(size.w, rounded.w, epsilon = 1e-5);
         assert_abs_diff_eq!(size.h, rounded.h, epsilon = 1e-5);
+    }
+}
+
+/// Porcelain: how far the invisible resize band reaches outside a window's edges.
+pub const RESIZE_BAND_OUTSIDE: f64 = 6.;
+/// Porcelain: how far the resize band reaches inside a window's edges.
+pub const RESIZE_BAND_INSIDE: f64 = 2.;
+/// Porcelain: how far from a corner, along an edge, the band resizes both edges (the windows'
+/// corner radius).
+pub const RESIZE_BAND_CORNER: f64 = 16.;
+
+/// Porcelain: which edges a point resizes on the band around a rectangle of `size` at (0, 0).
+fn resize_band_edges(size: Size<f64, Logical>, point: Point<f64, Logical>) -> Option<ResizeEdge> {
+    let (x, y) = (point.x, point.y);
+    let outside = RESIZE_BAND_OUTSIDE;
+    if x < -outside || y < -outside || size.w + outside < x || size.h + outside < y {
+        return None;
+    }
+
+    let inside = RESIZE_BAND_INSIDE;
+    let near_left = x < inside;
+    let near_right = size.w - inside < x;
+    let near_top = y < inside;
+    let near_bottom = size.h - inside < y;
+    let near_x = near_left || near_right;
+    let near_y = near_top || near_bottom;
+    if !near_x && !near_y {
+        return None;
+    }
+
+    let corner = RESIZE_BAND_CORNER;
+    let mut edges = ResizeEdge::empty();
+    if near_left || (near_y && x < corner) {
+        edges |= ResizeEdge::LEFT;
+    }
+    if near_right || (near_y && size.w - corner < x) {
+        edges |= ResizeEdge::RIGHT;
+    }
+    if near_top || (near_x && y < corner) {
+        edges |= ResizeEdge::TOP;
+    }
+    if near_bottom || (near_x && size.h - corner < y) {
+        edges |= ResizeEdge::BOTTOM;
+    }
+    Some(edges)
+}
+
+#[cfg(test)]
+mod porcelain_resize_band_tests {
+    use super::*;
+
+    fn at(x: f64, y: f64) -> Option<ResizeEdge> {
+        resize_band_edges(Size::from((800., 636.)), Point::from((x, y)))
+    }
+
+    #[test]
+    fn edges_resize_from_just_outside_and_just_inside() {
+        assert_eq!(at(-5., 300.), Some(ResizeEdge::LEFT));
+        assert_eq!(at(1., 300.), Some(ResizeEdge::LEFT));
+        assert_eq!(at(804., 300.), Some(ResizeEdge::RIGHT));
+        assert_eq!(at(400., -3.), Some(ResizeEdge::TOP));
+        assert_eq!(at(400., 640.), Some(ResizeEdge::BOTTOM));
+    }
+
+    #[test]
+    fn corners_resize_both_edges() {
+        assert_eq!(at(-3., -3.), Some(ResizeEdge::TOP_LEFT));
+        assert_eq!(at(10., -3.), Some(ResizeEdge::TOP_LEFT));
+        assert_eq!(at(803., 630.), Some(ResizeEdge::BOTTOM_RIGHT));
+        assert_eq!(at(790., 640.), Some(ResizeEdge::BOTTOM_RIGHT));
+    }
+
+    #[test]
+    fn inside_and_far_outside_resize_nothing() {
+        assert_eq!(at(400., 300.), None);
+        assert_eq!(at(5., 300.), None);
+        assert_eq!(at(-7., 300.), None);
+        assert_eq!(at(400., 643.), None);
     }
 }

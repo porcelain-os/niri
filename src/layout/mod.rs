@@ -2367,6 +2367,23 @@ impl<W: LayoutElement> Layout<W> {
         mon.resize_edges_under(pos_within_output)
     }
 
+    /// Porcelain: the window whose invisible resize band is under a point, if any.
+    pub fn resize_band_under(
+        &self,
+        output: &Output,
+        pos_within_output: Point<f64, Logical>,
+    ) -> Option<(W::Id, ResizeEdge)> {
+        if self
+            .interactive_moved_window_under(output, pos_within_output)
+            .is_some()
+        {
+            return None;
+        }
+
+        let mon = self.monitor_for_output(output)?;
+        mon.resize_band_under(pos_within_output)
+    }
+
     /// Porcelain: what the pointer hits on a compositor-drawn title bar, if anything.
     pub fn title_bar_under(
         &self,

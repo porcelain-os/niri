@@ -180,7 +180,11 @@ impl BackgroundEffect {
         };
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
 
-        if self.options.xray {
+        // Porcelain: offscreen (a window opening or fading) there is nothing behind the window
+        // to blur, so the glass looked clear until the animation ended and then snapped to
+        // blurred. Use the xray backdrop (the blurred wallpaper) there instead.
+        let xray = self.options.xray || (is_offscreen() && ctx.xray.is_some());
+        if xray {
             let Some(xray) = ctx.xray else {
                 return;
             };
@@ -329,4 +333,38 @@ pub fn render_for_tile(
         let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
         background_effect.render(ctx, ns, params, xray_pos, push);
     });
+}
+
+thread_local! {
+    /// Porcelain: whether elements are being rendered into an offscreen buffer.
+    static OFFSCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn is_offscreen() -> bool {
+    OFFSCREEN.with(|offscreen| offscreen.get())
+}
+
+/// Porcelain: marks rendering into an offscreen buffer while it lives.
+pub struct OffscreenGuard {
+    was: bool,
+}
+
+impl OffscreenGuard {
+    pub fn new() -> Self {
+        Self {
+            was: OFFSCREEN.with(|offscreen| offscreen.replace(true)),
+        }
+    }
+}
+
+impl Default for OffscreenGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for OffscreenGuard {
+    fn drop(&mut self) {
+        OFFSCREEN.with(|offscreen| offscreen.set(self.was));
+    }
 }

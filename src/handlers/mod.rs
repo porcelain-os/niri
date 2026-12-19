@@ -113,6 +113,13 @@ impl SeatHandler for State {
         if self.niri.screenshot_ui.is_open() {
             image = CursorImageStatus::Named(CursorIcon::Crosshair);
         }
+        // Porcelain: the resize band around a window is outside any surface, so leaving a
+        // surface for it resets the cursor; show the resize cursor instead.
+        if let Some((_, edges)) = &self.niri.resize_band_hover {
+            if image == CursorImageStatus::default_named() {
+                image = CursorImageStatus::Named(edges.cursor_icon());
+            }
+        }
         self.niri.cursor_manager.set_cursor_image(image);
         // FIXME: more granular
         self.niri.queue_redraw_all();

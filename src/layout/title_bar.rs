@@ -13,7 +13,6 @@
 
 use std::cell::RefCell;
 use std::cmp::min;
-use std::f64::consts::PI;
 
 use anyhow::ensure;
 use niri_config::{Color, CornerRadius, GradientInterpolation};
@@ -48,7 +47,7 @@ pub const HEIGHT: f64 = 36.;
 const FONT: &str = "Red Hat Display 15px";
 
 /// Size of the texture each window control icon is drawn into, in logical pixels.
-const ICON_SIZE: f64 = 16.;
+const ICON_SIZE: f64 = 28.;
 
 /// Size of each control's Feather shape (between stroke centers), in logical pixels.
 ///
@@ -60,14 +59,14 @@ const ICON_GLYPH: f64 = 10.;
 /// Stroke width of the Feather icons in logical pixels: thin, per the deck.
 const ICON_STROKE: f64 = 1.;
 
-// Spacing: the controls sit in a 6 px frame. Each one has a 24 px round lens (its hover shape),
-// centered in the 36 px bar, so 6 px from the bar's top and bottom; the close lens is 6 px from
-// the right edge too, and lenses are 4 px apart.
+// Spacing: the controls sit in a 6 px frame. Each one has a 24 px square clickable area,
+// centered in the 36 px bar, so 6 px from the bar's top and bottom; the close area is 6 px from
+// the right edge too, and the areas are 4 px apart.
 
-/// Size of the round lens behind a hovered or pressed control.
-const LENS_SIZE: f64 = 24.;
+/// How far the hover glow spreads around an icon's strokes (its blur radius).
+const GLOW_RADIUS: f64 = 6.;
 
-/// Width of the clickable area of each window control: its lens and the gap to the next one.
+/// Width of the clickable area of each window control: 24 px and the gap to the next one.
 const BUTTON_WIDTH: f64 = 28.;
 
 /// Space between the rightmost clickable area and the window edge (the 6 px frame, minus half
@@ -77,7 +76,7 @@ const RIGHT_PADDING: f64 = 4.;
 /// Minimum space between the title and the controls.
 const TITLE_GAP: f64 = 12.;
 
-/// How long the hover lens takes to fade in and out.
+/// How long the hover glow takes to fade in and out.
 const HOVER_FADE_IN_MS: u32 = 150;
 const HOVER_FADE_OUT_MS: u32 = 220;
 
@@ -136,23 +135,8 @@ struct Palette {
     glass_tint: Color,
     /// Solid color with Reduce transparency.
     solid: Color,
-    /// The hover lens.
-    lens: Lens,
-    /// The lens while the control is held.
-    lens_pressed: Lens,
-    /// Soft glow around a hovered icon, if any.
-    glow: Option<Color>,
-}
-
-/// A round glass lens behind a hovered control: a soft light, brightest in the middle, with a
-/// faint rim.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Lens {
-    center: Color,
-    edge: Color,
-    rim: Color,
-    /// Shade over the lens, darkest at the edge (a pressed control sits lower).
-    shade: Option<(Color, Color)>,
+    /// Soft glow around a hovered icon (the mode's accent color).
+    glow: Color,
 }
 
 const LIGHT: Palette = Palette {
@@ -164,27 +148,8 @@ const LIGHT: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.55),
     // #F7F9FC
     solid: Color::new_unpremul(247. / 255., 249. / 255., 252. / 255., 1.),
-    // Hover and press are not in the deck; the user asked for a modern, glassy highlight.
-    lens: Lens {
-        center: Color::new_unpremul(1., 1., 1., 0.92),
-        edge: Color::new_unpremul(1., 1., 1., 0.24),
-        rim: Color::new_unpremul(1., 1., 1., 0.78),
-        shade: Some((
-            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.),
-            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.06),
-        )),
-    },
-    lens_pressed: Lens {
-        center: Color::new_unpremul(1., 1., 1., 0.66),
-        edge: Color::new_unpremul(1., 1., 1., 0.16),
-        rim: Color::new_unpremul(1., 1., 1., 0.6),
-        shade: Some((
-            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.08),
-            Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.12),
-        )),
-    },
-    // On light glass a glow turns muddy; the white lens is the glow.
-    glow: None,
+    // Hover (the user's choice): a soft glow around the icon's strokes, in the accent color.
+    glow: Color::new_unpremul(53. / 255., 87. / 255., 127. / 255., 0.6),
 };
 
 const DARK: Palette = Palette {
@@ -196,20 +161,8 @@ const DARK: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.08),
     // #2E2F34
     solid: Color::new_unpremul(46. / 255., 47. / 255., 52. / 255., 1.),
-    lens: Lens {
-        center: Color::new_unpremul(1., 1., 1., 0.22),
-        edge: Color::new_unpremul(1., 1., 1., 0.05),
-        rim: Color::new_unpremul(1., 1., 1., 0.28),
-        shade: None,
-    },
-    lens_pressed: Lens {
-        center: Color::new_unpremul(1., 1., 1., 0.13),
-        edge: Color::new_unpremul(1., 1., 1., 0.04),
-        rim: Color::new_unpremul(1., 1., 1., 0.22),
-        shade: None,
-    },
-    // On dark glass, the hovered icon gets a soft white glow.
-    glow: Some(Color::new_unpremul(1., 1., 1., 0.4)),
+    // Hover: a soft white glow (the dark accent is white 90%).
+    glow: Color::new_unpremul(1., 1., 1., 0.9),
 };
 
 fn palette(config: niri_config::Porcelain) -> &'static Palette {
@@ -268,44 +221,43 @@ pub struct TitleBar {
     background_fallback: SolidColorBuffer,
     /// Blur behind the bar.
     blur: BackgroundEffect,
-    /// The control whose lens is showing (fading in, shown, or fading out).
-    lens_button: Option<TitleBarButton>,
+    /// The control whose glow is showing (fading in, shown, or fading out).
+    hover_button: Option<TitleBarButton>,
     /// Whether that control looks pressed.
-    lens_pressed: bool,
-    /// Opacity of the lens: 0 or 1, or an animation between them.
-    lens_alpha: LensAlpha,
+    hover_pressed: bool,
+    /// Strength of the glow: 0 or 1, or an animation between them.
+    hover_alpha: HoverAlpha,
     clock: Clock,
     animations_off: bool,
     title: RefCell<TitleTexture>,
     /// Icons at rest, in the secondary text color.
     icons: RefCell<IconTextures>,
-    /// Icons while hovered, in the text color.
+    /// Icons while hovered, in the text color, and their glows.
     icons_hover: RefCell<IconTextures>,
-    lens: RefCell<LensTextures>,
     config: niri_config::Porcelain,
     width: f64,
     is_active: bool,
 }
 
-/// Opacity of the hover lens.
+/// Strength of the hover glow.
 #[derive(Debug)]
-enum LensAlpha {
+enum HoverAlpha {
     Static(f64),
     Animating(Animation),
 }
 
-impl LensAlpha {
+impl HoverAlpha {
     fn value(&self) -> f64 {
         match self {
-            LensAlpha::Static(value) => *value,
-            LensAlpha::Animating(anim) => anim.clamped_value().clamp(0., 1.),
+            HoverAlpha::Static(value) => *value,
+            HoverAlpha::Animating(anim) => anim.clamped_value().clamp(0., 1.),
         }
     }
 
     fn target(&self) -> f64 {
         match self {
-            LensAlpha::Static(value) => *value,
-            LensAlpha::Animating(anim) => anim.to(),
+            HoverAlpha::Static(value) => *value,
+            HoverAlpha::Animating(anim) => anim.to(),
         }
     }
 }
@@ -316,15 +268,14 @@ impl TitleBar {
             background: BorderRenderElement::empty(),
             background_fallback: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.]),
             blur: BackgroundEffect::new(),
-            lens_button: None,
-            lens_pressed: false,
-            lens_alpha: LensAlpha::Static(0.),
+            hover_button: None,
+            hover_pressed: false,
+            hover_alpha: HoverAlpha::Static(0.),
             clock,
             animations_off: false,
             title: RefCell::new(TitleTexture::default()),
             icons: RefCell::new(IconTextures::default()),
             icons_hover: RefCell::new(IconTextures::default()),
-            lens: RefCell::new(LensTextures::default()),
             config: niri_config::Porcelain::default(),
             width: 0.,
             is_active: false,
@@ -344,23 +295,23 @@ impl TitleBar {
 
     /// Ends a finished hover fade.
     pub fn advance_animations(&mut self) {
-        if let LensAlpha::Animating(anim) = &self.lens_alpha {
+        if let HoverAlpha::Animating(anim) = &self.hover_alpha {
             if anim.is_done() {
-                self.lens_alpha = LensAlpha::Static(anim.to());
+                self.hover_alpha = HoverAlpha::Static(anim.to());
             }
         }
-        if self.lens_alpha.value() == 0. && self.lens_alpha.target() == 0. {
-            self.lens_button = None;
+        if self.hover_alpha.value() == 0. && self.hover_alpha.target() == 0. {
+            self.hover_button = None;
         }
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        matches!(self.lens_alpha, LensAlpha::Animating(_))
+        matches!(self.hover_alpha, HoverAlpha::Animating(_))
     }
 
-    /// Fades the lens to `target` (0 or 1), from wherever it is now.
-    fn fade_lens(&mut self, target: f64) {
-        if self.lens_alpha.target() == target {
+    /// Fades the glow to `target` (0 or 1), from wherever it is now.
+    fn fade_hover(&mut self, target: f64) {
+        if self.hover_alpha.target() == target {
             return;
         }
         let duration_ms = if target > 0. {
@@ -375,9 +326,9 @@ impl TitleBar {
                 curve: niri_config::animations::Curve::EaseOutCubic,
             }),
         };
-        let from = self.lens_alpha.value();
+        let from = self.hover_alpha.value();
         let anim = Animation::new(self.clock.clone(), from, target, 0., config);
-        self.lens_alpha = LensAlpha::Animating(anim);
+        self.hover_alpha = HoverAlpha::Animating(anim);
     }
 
     /// Updates the background for the bar's current size, focus, corner radius and controls.
@@ -392,17 +343,17 @@ impl TitleBar {
         self.width = width;
         self.is_active = is_active;
 
-        // Hover: the lens fades in on the hovered control and out when the pointer leaves the
-        // controls. Moving between controls moves the lens straight away.
+        // Hover: the glow fades in on the hovered control and out when the pointer leaves the
+        // controls. Moving between controls moves the glow straight away.
         match controls.highlighted() {
             Some((button, pressed)) => {
-                self.lens_button = Some(button);
-                self.lens_pressed = pressed;
-                self.fade_lens(1.);
+                self.hover_button = Some(button);
+                self.hover_pressed = pressed;
+                self.fade_hover(1.);
             }
             None => {
-                self.lens_pressed = false;
-                self.fade_lens(0.);
+                self.hover_pressed = false;
+                self.fade_hover(0.);
             }
         }
 
@@ -466,19 +417,19 @@ impl TitleBar {
         let renderer = ctx.as_gles().renderer;
 
         // Window controls. At rest they are quiet, in the secondary text color; the hovered one
-        // turns to the text color over its lens.
-        let lens_alpha = if self.lens_button.is_some() {
-            self.lens_alpha.value()
+        // turns to the text color and glows softly. Held, the glow dims.
+        let hover_alpha = if self.hover_button.is_some() {
+            self.hover_alpha.value()
         } else {
             0.
         };
         let mut icons = self.icons.borrow_mut();
         let mut icons_hover = self.icons_hover.borrow_mut();
-        let mut lens = self.lens.borrow_mut();
-        let rest = icons.get(renderer, scale, palette.secondary_text, None);
-        let rest = rest.cloned();
-        let hover = (lens_alpha > 0.)
-            .then(|| icons_hover.get(renderer, scale, palette.text, palette.glow))
+        let rest = icons
+            .get(renderer, scale, palette.secondary_text, None)
+            .cloned();
+        let hover = (hover_alpha > 0.)
+            .then(|| icons_hover.get(renderer, scale, palette.text, Some(palette.glow)))
             .flatten()
             .cloned();
         for (idx, button) in BUTTONS.iter().enumerate() {
@@ -488,18 +439,12 @@ impl TitleBar {
                 round_point(location + center - size.to_point().downscale(2.), scale)
             };
 
-            let hovered = self.lens_button == Some(*button) && lens_alpha > 0.;
-            let alpha = if hovered { lens_alpha as f32 } else { 0. };
+            let hovered = self.hover_button == Some(*button) && hover_alpha > 0.;
+            let alpha = if hovered { hover_alpha as f32 } else { 0. };
 
-            if let Some(hover) = &hover {
-                if hovered {
-                    let texture = &hover.icons[idx];
-                    push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
-                    if let Some(glow) = &hover.glows {
-                        let texture = &glow[idx];
-                        push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
-                    }
-                }
+            if let (Some(hover), true) = (&hover, hovered) {
+                let texture = &hover.icons[idx];
+                push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
             }
             if let Some(rest) = &rest {
                 if alpha < 1. {
@@ -512,20 +457,17 @@ impl TitleBar {
                     );
                 }
             }
-            if hovered {
-                let lens_style = if self.lens_pressed {
-                    palette.lens_pressed
-                } else {
-                    palette.lens
-                };
-                if let Some(texture) = lens.get(renderer, scale, lens_style) {
+            if let (Some(hover), true) = (&hover, hovered) {
+                if let Some(glow) = &hover.glows {
+                    let strength = if self.hover_pressed { 0.5 } else { 1. };
+                    let texture = &glow[idx];
+                    let alpha = alpha * strength;
                     push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
                 }
             }
         }
         drop(icons);
         drop(icons_hover);
-        drop(lens);
 
         // Centered title.
         if let Some(title) = title {
@@ -782,111 +724,86 @@ impl IconTextures {
     }
 }
 
-/// Cached hover lens.
-#[derive(Debug, Default)]
-struct LensTextures {
-    scale: f64,
-    lens: Option<Lens>,
-    texture: Option<Option<TextureBuffer<GlesTexture>>>,
-}
-
-impl LensTextures {
-    fn get(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        scale: f64,
-        lens: Lens,
-    ) -> Option<&TextureBuffer<GlesTexture>> {
-        if self.scale != scale || self.lens != Some(lens) {
-            self.texture = None;
-            self.scale = scale;
-            self.lens = Some(lens);
-        }
-
-        self.texture
-            .get_or_insert_with(|| {
-                draw_lens(lens, scale)
-                    .and_then(|surface| upload(renderer, surface, scale))
-                    .map_err(|err| debug!("error rendering the title bar lens: {err:?}"))
-                    .ok()
-            })
-            .as_ref()
-    }
-}
-
-/// Draws the round hover lens, `LENS_SIZE` logical pixels wide.
-fn draw_lens(lens: Lens, scale: f64) -> anyhow::Result<ImageSurface> {
-    let size: i32 = to_physical_precise_round(scale, LENS_SIZE);
-    ensure!(size > 0);
-
-    let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
-    let cr = cairo::Context::new(&surface)?;
-    let r = f64::from(size) / 2.;
-
-    let set_stop = |gradient: &cairo::RadialGradient, offset: f64, color: Color| {
-        let [r, g, b, a] = color.to_array_unpremul();
-        gradient.add_color_stop_rgba(offset, r.into(), g.into(), b.into(), a.into());
-    };
-    let mix = |from: Color, to: Color, t: f32| {
-        let [r0, g0, b0, a0] = from.to_array_unpremul();
-        let [r1, g1, b1, a1] = to.to_array_unpremul();
-        let lerp = |x: f32, y: f32| x + (y - x) * t;
-        Color::new_unpremul(lerp(r0, r1), lerp(g0, g1), lerp(b0, b1), lerp(a0, a1))
-    };
-
-    // A soft light: brightest in the middle, falling off faster toward the edge.
-    let gradient = cairo::RadialGradient::new(r, r, 0., r, r, r);
-    set_stop(&gradient, 0., lens.center);
-    set_stop(&gradient, 0.5, mix(lens.center, lens.edge, 0.35));
-    set_stop(&gradient, 1., lens.edge);
-    cr.arc(r, r, r, 0., 2. * PI);
-    cr.set_source(&gradient)?;
-    cr.fill()?;
-
-    if let Some((center, edge)) = lens.shade {
-        let gradient = cairo::RadialGradient::new(r, r, 0., r, r, r);
-        set_stop(&gradient, 0., center);
-        set_stop(&gradient, 1., edge);
-        cr.arc(r, r, r, 0., 2. * PI);
-        cr.set_source(&gradient)?;
-        cr.fill()?;
-    }
-
-    // A faint rim, half a pixel inside the edge.
-    let width = scale.min(f64::from(size) / 4.);
-    cr.arc(r, r, r - width / 2., 0., 2. * PI);
-    let [cr_r, cr_g, cr_b, cr_a] = lens.rim.to_array_unpremul();
-    cr.set_source_rgba(cr_r.into(), cr_g.into(), cr_b.into(), cr_a.into());
-    cr.set_line_width(width);
-    cr.stroke()?;
-
-    drop(cr);
-    Ok(surface)
-}
-
-/// Draws a soft glow around an icon, into an image like [`draw_icon`]'s.
+/// Draws a soft glow around an icon, into an image like [`draw_icon`]'s: the icon's strokes,
+/// a little wider, blurred.
 fn draw_glow(button: TitleBarButton, scale: f64, color: Color) -> anyhow::Result<ImageSurface> {
     let size: i32 = to_physical_precise_round(scale, ICON_SIZE);
     ensure!(size > 0);
 
-    let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
-    let cr = cairo::Context::new(&surface)?;
-    let (grid_scale, _) = icon_transform(&cr, button, scale, size);
-
-    // Wide, faint strokes stacked up approximate a blur that fades away from the icon.
-    cr.set_line_cap(LineCap::Round);
-    cr.set_line_join(LineJoin::Round);
-    let [r, g, b, a] = color.to_array_unpremul();
-    for i in 1..=4 {
+    let mut surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
+    {
+        let cr = cairo::Context::new(&surface)?;
+        let (grid_scale, stroke) = icon_transform(&cr, button, scale, size);
         draw_feather_icon(&cr, button);
-        let width = ICON_STROKE + f64::from(i) * 1.2;
-        cr.set_line_width(width * scale / grid_scale);
-        cr.set_source_rgba(r.into(), g.into(), b.into(), f64::from(a) * 0.2);
+        cr.set_line_cap(LineCap::Round);
+        cr.set_line_join(LineJoin::Round);
+        cr.set_line_width((stroke + 2. * scale) / grid_scale);
+        let [r, g, b, a] = color.to_array_unpremul();
+        cr.set_source_rgba(r.into(), g.into(), b.into(), a.into());
         cr.stroke()?;
     }
 
-    drop(cr);
+    let radius = (GLOW_RADIUS * scale).round().max(1.) as usize;
+    blur(&mut surface, radius)?;
     Ok(surface)
+}
+
+/// Blurs an image in place, close to a Gaussian blur of `radius` (three box blurs).
+fn blur(surface: &mut ImageSurface, radius: usize) -> anyhow::Result<()> {
+    surface.flush();
+    let width = surface.width() as usize;
+    let height = surface.height() as usize;
+    let stride = surface.stride() as usize;
+    let mut data = surface.data()?;
+
+    // Box widths for three passes approximating a Gaussian with sigma = radius / 2.
+    let box_radius = (radius / 2).max(1);
+    let mut line = Vec::new();
+    for _ in 0..3 {
+        for y in 0..height {
+            line.clear();
+            line.extend((0..width).map(|x| y * stride + x * 4));
+            box_blur_line(&mut data, &line, box_radius);
+        }
+        for x in 0..width {
+            line.clear();
+            line.extend((0..height).map(|y| y * stride + x * 4));
+            box_blur_line(&mut data, &line, box_radius);
+        }
+    }
+    Ok(())
+}
+
+/// Box-blurs the pixels at `offsets` (one row or column), every channel; outside is clear.
+fn box_blur_line(data: &mut [u8], offsets: &[usize], radius: usize) {
+    let len = offsets.len();
+    let window = (2 * radius + 1) as u32;
+    let mut source = vec![[0u8; 4]; len];
+    for (pixel, &offset) in source.iter_mut().zip(offsets) {
+        pixel.copy_from_slice(&data[offset..offset + 4]);
+    }
+
+    let mut sum = [0u32; 4];
+    for pixel in source.iter().take(radius.min(len)) {
+        for c in 0..4 {
+            sum[c] += u32::from(pixel[c]);
+        }
+    }
+    for (i, &offset) in offsets.iter().enumerate() {
+        if i + radius < len {
+            for c in 0..4 {
+                sum[c] += u32::from(source[i + radius][c]);
+            }
+        }
+        if i > radius {
+            for c in 0..4 {
+                sum[c] -= u32::from(source[i - radius - 1][c]);
+            }
+        }
+        for c in 0..4 {
+            data[offset + c] = ((sum[c] + window / 2) / window) as u8;
+        }
+    }
 }
 
 /// Physical stroke width and shape size of the icons at `scale`, snapped for crisp lines.
@@ -1018,7 +935,7 @@ mod tests {
 
     #[test]
     fn controls_sit_on_the_right_in_order() {
-        // 24 px lenses in a 6 px frame, 4 px apart: the close icon's center is 18 from the edge,
+        // 24 px areas in a 6 px frame, 4 px apart: the close icon's center is 18 from the edge,
         // like its center is 18 from the bar's top.
         let close = WIDTH - 18.;
         let maximize = close - 28.;
@@ -1152,17 +1069,9 @@ mod tests {
                     save(&format!("icon-{button:?}-{mode}-{scale}"), icon);
                     let icon = draw_icon(button, scale, palette.secondary_text).unwrap();
                     save(&format!("rest-{button:?}-{mode}-{scale}"), icon);
-                    if let Some(glow) = palette.glow {
-                        let glow = draw_glow(button, scale, glow).unwrap();
-                        save(&format!("glow-{button:?}-{mode}-{scale}"), glow);
-                    }
+                    let glow = draw_glow(button, scale, palette.glow).unwrap();
+                    save(&format!("glow-{button:?}-{mode}-{scale}"), glow);
                 }
-                save(
-                    &format!("lens-{mode}-{scale}"),
-                    draw_lens(palette.lens, scale).unwrap(),
-                );
-                let pressed = draw_lens(palette.lens_pressed, scale).unwrap();
-                save(&format!("lens-pressed-{mode}-{scale}"), pressed);
             }
         }
     }
