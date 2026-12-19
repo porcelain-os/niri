@@ -1445,6 +1445,23 @@ impl<W: LayoutElement> Workspace<W> {
         tile.animate_move_from(render_pos - new_render_pos);
     }
 
+    /// Porcelain: minimizes a window.
+    ///
+    /// Minimized windows wait hidden in the floating layout. A tiled, maximized or fullscreen
+    /// window floats first, so it comes back as a normal floating window.
+    pub fn minimize_window(&mut self, id: &W::Id) {
+        if !self.floating.has_window(id) {
+            self.toggle_window_floating(Some(id));
+        }
+
+        self.floating.minimize_window(id);
+
+        // Nothing left to focus among the floating windows: focus the tiled ones.
+        if self.floating.active_window().is_none() {
+            self.floating_is_active = FloatingActive::No;
+        }
+    }
+
     pub fn set_window_floating(&mut self, id: Option<&W::Id>, floating: bool) {
         if id.map_or(self.floating_is_active.get(), |id| {
             self.floating.has_window(id)
@@ -1589,7 +1606,9 @@ impl<W: LayoutElement> Workspace<W> {
 
         let floating = self.floating.tiles_with_render_positions();
         let visible = self.is_floating_visible();
-        let floating = floating.map(move |(tile, pos)| (tile, pos, visible));
+        // Porcelain: minimized windows are hidden.
+        let floating =
+            floating.map(move |(tile, pos)| (tile, pos, visible && !tile.window().is_minimized()));
 
         floating.chain(scrolling)
     }
@@ -1759,6 +1778,8 @@ impl<W: LayoutElement> Workspace<W> {
             if let Some(rv) = self
                 .floating
                 .tiles_with_render_positions()
+                // Porcelain: minimized windows are hidden.
+                .filter(|(tile, _)| !tile.window().is_minimized())
                 .find_map(|(tile, tile_pos)| HitType::hit_tile(tile, tile_pos, pos))
             {
                 return Some(rv);

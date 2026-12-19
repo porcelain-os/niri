@@ -138,6 +138,9 @@ pub struct Mapped {
     /// Porcelain: last click on the compositor-drawn title bar, for double-click tracking.
     last_title_bar_click: Cell<Option<Duration>>,
 
+    /// Porcelain: whether the window is minimized (hidden until activated).
+    is_minimized: bool,
+
     /// Whether this window is in windowed (fake) fullscreen.
     ///
     /// In this mode, the underlying window is told that it's fullscreen, while keeping it as
@@ -305,6 +308,7 @@ impl Mapped {
             interactive_resize: None,
             last_interactive_resize_start: Cell::new(None),
             last_title_bar_click: Cell::new(None),
+            is_minimized: false,
             is_windowed_fullscreen: false,
             is_pending_windowed_fullscreen: false,
             uncommitted_windowed_fullscreen: Vec::new(),
@@ -1370,6 +1374,15 @@ impl LayoutElement for Mapped {
     // Porcelain: the title for compositor-drawn title bars.
     fn title(&self) -> Option<String> {
         with_toplevel_role(self.toplevel(), |role| role.title.clone())
+    }
+
+    // Porcelain: minimized windows.
+    fn is_minimized(&self) -> bool {
+        self.is_minimized
+    }
+
+    fn set_minimized(&mut self, minimized: bool) {
+        self.is_minimized = minimized;
     }
 
     fn take_animation_snapshot(&mut self) -> Option<LayoutElementRenderSnapshot> {
