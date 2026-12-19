@@ -19,23 +19,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  BUILD_DEPS: >-
-    git xz rpm-build systemd-rpm-macros cargo rust clang gcc
-    cairo-gobject-devel dbus-devel libgbm-devel libdisplay-info-devel
-    libinput-devel pipewire-devel libseat-devel systemd-devel pango-devel
-    wayland-devel libxkbcommon-devel mesa-libEGL mesa-dri-drivers
-
+  # Enough to check out and read the spec; the rest comes from `dnf builddep`.
+  BOOTSTRAP_DEPS: git xz rpm-build dnf5-plugins
 jobs:
   test:
     runs-on: ubuntu-24.04
     container: quay.io/fedora/fedora:45
     steps:
-      - name: Install build dependencies
-        run: dnf5 -y install --setopt=install_weak_deps=False $BUILD_DEPS
+      - name: Install tools
+        run: dnf5 -y install --setopt=install_weak_deps=False $BOOTSTRAP_DEPS
 
       - uses: actions/checkout@v6
         with:
           show-progress: false
+
+      - name: Install build dependencies
+        run: dnf5 -y builddep --setopt=install_weak_deps=False porcelain/niri.spec
 
       - uses: actions/cache@v6
         with:
@@ -62,12 +61,15 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: quay.io/fedora/fedora:45
     steps:
-      - name: Install build dependencies
-        run: dnf5 -y install --setopt=install_weak_deps=False $BUILD_DEPS
+      - name: Install tools
+        run: dnf5 -y install --setopt=install_weak_deps=False $BOOTSTRAP_DEPS
 
       - uses: actions/checkout@v6
         with:
           show-progress: false
+
+      - name: Install build dependencies
+        run: dnf5 -y builddep --setopt=install_weak_deps=False porcelain/niri.spec
 
       - name: Pick the release number
         id: release
