@@ -326,6 +326,9 @@ pub struct Niri {
     pub suppressed_keys: HashSet<Keycode>,
     /// Button codes of the mouse buttons to suppress.
     pub suppressed_buttons: HashSet<u32>,
+    /// Porcelain: the title bar control under the pointer, and the one held down.
+    pub title_bar_hover: Option<(Window, crate::layout::title_bar::TitleBarButton)>,
+    pub title_bar_pressed: Option<(Window, crate::layout::title_bar::TitleBarButton)>,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
     pub keyboard_focus: KeyboardFocus,
@@ -1053,6 +1056,10 @@ impl State {
 
     pub fn update_pointer_contents(&mut self) -> bool {
         let _span = tracy_client::span!("Niri::update_pointer_contents");
+
+        // Porcelain: windows moved under the pointer, so it may be over another title bar
+        // control.
+        self.update_title_bar_hover();
 
         let pointer = &self.niri.seat.get_pointer().unwrap();
         let location = pointer.current_location();
@@ -2557,6 +2564,8 @@ impl Niri {
             popup_grab: None,
             suppressed_keys: HashSet::new(),
             suppressed_buttons: HashSet::new(),
+            title_bar_hover: None,
+            title_bar_pressed: None,
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
             presentation_state,

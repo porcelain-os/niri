@@ -585,6 +585,7 @@ impl<W: LayoutElement> Tile<W> {
                 is_active,
                 radius,
                 self.scale,
+                self.window.title_bar_controls(),
             );
         }
     }

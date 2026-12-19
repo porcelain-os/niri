@@ -4,6 +4,7 @@
 //! - Double-clicking it maximizes or restores the window.
 //! - The minimize, maximize and close buttons act on release, and only if the pointer is still over
 //!   the button it pressed, like on a Mac.
+//! - The control under the pointer is highlighted, and looks pressed while held.
 
 use smithay::backend::input::ButtonState;
 use smithay::desktop::Window;
@@ -18,7 +19,7 @@ use smithay::utils::{Logical, Point, Serial};
 
 use super::move_grab::MoveGrab;
 use super::{PointerOrTouchStartData, DOUBLE_CLICK_TIME};
-use crate::layout::title_bar::{TitleBarButton, TitleBarHit};
+use crate::layout::title_bar::{ControlsState, TitleBarButton, TitleBarHit};
 use crate::niri::State;
 use crate::utils::get_monotonic_time;
 
@@ -26,7 +27,7 @@ impl State {
     /// Handles a left-button press that may be on a compositor-drawn title bar.
     ///
     /// `window` is the window under the pointer. Returns `true` if the press was on its title bar.
-    pub(super) fn on_title_bar_press(
+    pub(crate) fn on_title_bar_press(
         &mut self,
         window: &Window,
         button_code: u32,
@@ -64,6 +65,9 @@ impl State {
                 }
             }
             TitleBarHit::Button(button) => {
+                let hover = self.niri.title_bar_hover.clone();
+                self.set_title_bar_controls(hover, Some((window.clone(), button)));
+
                 let grab = TitleBarButtonGrab {
                     start_data,
                     window: window.clone(),
@@ -99,7 +103,14 @@ impl State {
     }
 
     /// Runs a title bar button's action on `window`.
-    fn on_title_bar_button(&mut self, window: &Window, button: TitleBarButton) {
+    ///
+    /// Runs inside the pointer grab, so it must not lock the pointer: `location` is the pointer's.
+    fn on_title_bar_button(
+        &mut self,
+        window: &Window,
+        button: TitleBarButton,
+        location: Point<f64, Logical>,
+    ) {
         match button {
             TitleBarButton::Minimize => {
                 self.niri.layout.minimize_window(window);
@@ -116,6 +127,75 @@ impl State {
                 {
                     mapped.toplevel().send_close();
                 }
+            }
+        }
+
+        // FIXME: granular.
+        self.niri.queue_redraw_all();
+
+        // The window may have moved, or gone, from under the pointer.
+        self.update_title_bar_hover_at(location);
+    }
+
+    /// Updates which title bar control is under the pointer.
+    ///
+    /// Called when the pointer moves or windows move under it. Does nothing (no redraw) unless the
+    /// hovered control changes.
+    pub fn update_title_bar_hover(&mut self) {
+        let location = self.niri.seat.get_pointer().unwrap().current_location();
+        self.update_title_bar_hover_at(location);
+    }
+
+    /// Like [`Self::update_title_bar_hover`], with the pointer at `location`.
+    fn update_title_bar_hover_at(&mut self, location: Point<f64, Logical>) {
+        let hover = if self.niri.pointer_visibility.is_visible() {
+            match self.niri.title_bar_under(location) {
+                Some(TitleBarHit::Button(button)) => self
+                    .niri
+                    .window_under(location)
+                    .map(|mapped| (mapped.window.clone(), button)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let pressed = self.niri.title_bar_pressed.clone();
+        self.set_title_bar_controls(hover, pressed);
+    }
+
+    /// Stores the hovered and pressed controls and passes them to their windows.
+    fn set_title_bar_controls(
+        &mut self,
+        hover: Option<(Window, TitleBarButton)>,
+        pressed: Option<(Window, TitleBarButton)>,
+    ) {
+        if self.niri.title_bar_hover == hover && self.niri.title_bar_pressed == pressed {
+            return;
+        }
+
+        let old_hover = std::mem::replace(&mut self.niri.title_bar_hover, hover.clone());
+        let old_pressed = std::mem::replace(&mut self.niri.title_bar_pressed, pressed.clone());
+
+        let changed: Vec<Window> = [old_hover, old_pressed, hover.clone(), pressed.clone()]
+            .into_iter()
+            .flatten()
+            .map(|(window, _)| window)
+            .collect();
+
+        let button_on = |state: &Option<(Window, TitleBarButton)>, window: &Window| {
+            state
+                .as_ref()
+                .filter(|(w, _)| w == window)
+                .map(|(_, button)| *button)
+        };
+
+        for (_, mapped) in self.niri.layout.windows() {
+            if changed.contains(&mapped.window) {
+                mapped.set_title_bar_controls(ControlsState {
+                    hovered: button_on(&hover, &mapped.window),
+                    pressed: button_on(&pressed, &mapped.window),
+                });
             }
         }
 
@@ -176,7 +256,7 @@ impl PointerGrab<State> for TitleBarButtonGrab {
         handle.unset_grab(self, data, event.serial, event.time, true);
 
         if same_window && same_button {
-            data.on_title_bar_button(&window, button);
+            data.on_title_bar_button(&window, button, location);
         }
     }
 
@@ -269,5 +349,8 @@ impl PointerGrab<State> for TitleBarButtonGrab {
         &self.start_data
     }
 
-    fn unset(&mut self, _data: &mut State) {}
+    fn unset(&mut self, data: &mut State) {
+        let hover = data.niri.title_bar_hover.clone();
+        data.set_title_bar_controls(hover, None);
+    }
 }

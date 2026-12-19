@@ -40,19 +40,37 @@ use crate::utils::{round_logical_in_physical, to_physical_precise_round};
 pub const HEIGHT: f64 = 36.;
 
 /// Title font: Red Hat Display, the interface font from the deck.
-const FONT: &str = "Red Hat Display 14px";
+///
+/// Sizes and spacing below are measured from the deck's Prototype Desktop mockup, scaled so its
+/// title bar is [`HEIGHT`] tall.
+const FONT: &str = "Red Hat Display 15px";
 
-/// Size of the Feather icons in logical pixels.
+/// Size of the texture each window control icon is drawn into, in logical pixels.
 const ICON_SIZE: f64 = 16.;
+
+/// Size of each control's Feather shape (between stroke centers), in logical pixels.
+///
+/// Feather's minus, square and x have different sizes on its 24-unit grid (14, 18 and 12 units),
+/// which made the square look much bigger than the x. The mockup draws all three the same size,
+/// so each one is scaled to this size; with the stroke they all look 10 pixels.
+const ICON_GLYPH: f64 = 8.;
 
 /// Stroke width of the Feather icons in logical pixels.
 const ICON_STROKE: f64 = 2.;
 
-/// Width of the clickable area of each window control.
-const BUTTON_WIDTH: f64 = 36.;
+/// Width of the clickable area of each window control (the spacing between their centers).
+const BUTTON_WIDTH: f64 = 38.;
 
 /// Space between the rightmost control and the window edge.
-const RIGHT_PADDING: f64 = 16.;
+///
+/// Puts the close icon's center 36 pixels from the edge, the bar height, as in the mockup.
+const RIGHT_PADDING: f64 = 17.;
+
+/// Size of the rounded square behind a hovered or pressed control.
+const HIGHLIGHT_SIZE: f64 = 28.;
+
+/// Corner radius of the hover highlight: the deck's radius for buttons.
+const HIGHLIGHT_RADIUS: f32 = 8.;
 
 /// Minimum space between the title and the controls.
 const TITLE_GAP: f64 = 8.;
@@ -75,6 +93,23 @@ pub enum TitleBarButton {
     Close,
 }
 
+/// Hover and press state of a window's controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ControlsState {
+    /// The control under the pointer.
+    pub hovered: Option<TitleBarButton>,
+    /// The control held down. It looks pressed only while the pointer is still over it.
+    pub pressed: Option<TitleBarButton>,
+}
+
+impl ControlsState {
+    /// The control to highlight, and whether it looks pressed.
+    fn highlighted(self) -> Option<(TitleBarButton, bool)> {
+        let hovered = self.hovered?;
+        Some((hovered, self.pressed == Some(hovered)))
+    }
+}
+
 /// What a point on the title bar does when clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleBarHit {
@@ -95,6 +130,10 @@ struct Palette {
     glass_tint: Color,
     /// Solid color with Reduce transparency.
     solid: Color,
+    /// Highlight behind a hovered control.
+    hover: Color,
+    /// Highlight behind a pressed control.
+    pressed: Color,
 }
 
 const LIGHT: Palette = Palette {
@@ -106,6 +145,9 @@ const LIGHT: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.55),
     // #F7F9FC
     solid: Color::new_unpremul(247. / 255., 249. / 255., 252. / 255., 1.),
+    // PENDING-HOVER: text color #223149 at 8% and 14%.
+    hover: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.08),
+    pressed: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 0.14),
 };
 
 const DARK: Palette = Palette {
@@ -117,6 +159,9 @@ const DARK: Palette = Palette {
     glass_tint: Color::new_unpremul(1., 1., 1., 0.08),
     // #2E2F34
     solid: Color::new_unpremul(46. / 255., 47. / 255., 52. / 255., 1.),
+    // PENDING-HOVER: white at 10% and 18%.
+    hover: Color::new_unpremul(1., 1., 1., 0.10),
+    pressed: Color::new_unpremul(1., 1., 1., 0.18),
 };
 
 fn palette(config: niri_config::Porcelain) -> &'static Palette {
@@ -175,6 +220,9 @@ pub struct TitleBar {
     background_fallback: SolidColorBuffer,
     /// Blur behind the bar.
     blur: BackgroundEffect,
+    /// Rounded square behind the hovered or pressed control.
+    highlight: BorderRenderElement,
+    controls: ControlsState,
     title: RefCell<TitleTexture>,
     icons: RefCell<IconTextures>,
     config: niri_config::Porcelain,
@@ -188,6 +236,8 @@ impl TitleBar {
             background: BorderRenderElement::empty(),
             background_fallback: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.]),
             blur: BackgroundEffect::new(),
+            highlight: BorderRenderElement::empty(),
+            controls: ControlsState::default(),
             title: RefCell::new(TitleTexture::default()),
             icons: RefCell::new(IconTextures::default()),
             config: niri_config::Porcelain::default(),
@@ -205,16 +255,18 @@ impl TitleBar {
         self.blur.update_config(blur_config);
     }
 
-    /// Updates the background for the bar's current size, focus and corner radius.
+    /// Updates the background for the bar's current size, focus, corner radius and controls.
     pub fn update_render_elements(
         &mut self,
         width: f64,
         is_active: bool,
         radius: CornerRadius,
         scale: f64,
+        controls: ControlsState,
     ) {
         self.width = width;
         self.is_active = is_active;
+        self.controls = controls;
 
         let size = Size::from((width, HEIGHT));
         let radius = radius.fit_to(size.w as f32, size.h as f32);
@@ -241,6 +293,28 @@ impl TitleBar {
         );
         self.background_fallback
             .update(size, color.to_array_premul());
+
+        if let Some((_, pressed)) = controls.highlighted() {
+            let color = if pressed {
+                palette.pressed
+            } else {
+                palette.hover
+            };
+            let size = Size::from((HIGHLIGHT_SIZE, HIGHLIGHT_SIZE));
+            self.highlight.update(
+                size,
+                Rectangle::from_size(size),
+                GradientInterpolation::default(),
+                color,
+                color,
+                0.,
+                Rectangle::from_size(size),
+                0.,
+                CornerRadius::from(HIGHLIGHT_RADIUS),
+                scale as f32,
+                1.,
+            );
+        }
 
         // Glass is blur with the deck's saturation and noise, which come from the `blur {}`
         // config section. Reduce transparency turns the blur off.
@@ -272,6 +346,7 @@ impl TitleBar {
             palette.secondary_text
         };
 
+        let has_shader = BorderRenderElement::has_shader(ctx.renderer);
         let renderer = ctx.as_gles().renderer;
 
         // Window controls, right to left.
@@ -287,6 +362,19 @@ impl TitleBar {
         }
         drop(icons);
 
+        // Highlight behind the hovered or pressed control.
+        if let Some((button, _)) = self.controls.highlighted() {
+            if has_shader {
+                let idx = BUTTONS.iter().position(|b| *b == button).unwrap();
+                let rect = button_rect(self.width, idx);
+                let size = Size::from((HIGHLIGHT_SIZE, HIGHLIGHT_SIZE));
+                let loc = rect.loc + (rect.size.to_point() - size.to_point()).downscale(2.);
+                let loc = round_point(location + loc, scale);
+                let elem = self.highlight.clone().with_location(loc);
+                push(TitleBarRenderElement::Tint(elem));
+            }
+        }
+
         // Centered title.
         if let Some(title) = title {
             let max_width = max_title_width(self.width);
@@ -301,7 +389,7 @@ impl TitleBar {
         }
 
         // Background: tint (or solid color) over the blur.
-        if BorderRenderElement::has_shader(ctx.renderer) {
+        if has_shader {
             let elem = self.background.clone().with_location(location);
             push(TitleBarRenderElement::Tint(elem));
         } else {
@@ -434,6 +522,20 @@ fn render_title(
 ) -> anyhow::Result<(TextureBuffer<GlesTexture>, f64, bool)> {
     let _span = tracy_client::span!("title_bar::render_title");
 
+    let (surface, natural_width, ellipsized) = draw_title(title, scale, color, max_width)?;
+    let texture = upload(renderer, surface, scale)?;
+    Ok((texture, natural_width, ellipsized))
+}
+
+/// Draws the title, ellipsized to `max_width` if it is wider.
+///
+/// Returns the image, the natural (unellipsized) logical width and whether it was ellipsized.
+fn draw_title(
+    title: &str,
+    scale: f64,
+    color: Color,
+    max_width: f64,
+) -> anyhow::Result<(ImageSurface, f64, bool)> {
     ensure!(!title.is_empty());
     ensure!(max_width > 0.);
 
@@ -472,19 +574,7 @@ fn render_title(
     pangocairo::functions::show_layout(&cr, &layout);
 
     drop(cr);
-    let data = surface.take_data().unwrap();
-    let texture = TextureBuffer::from_memory(
-        renderer,
-        &data,
-        Fourcc::Argb8888,
-        (width, height),
-        false,
-        scale,
-        Transform::Normal,
-        Vec::new(),
-    )?;
-
-    Ok((texture, natural_width_logical, ellipsized))
+    Ok((surface, natural_width_logical, ellipsized))
 }
 
 /// Cached window control icons, in [`BUTTONS`] order.
@@ -525,7 +615,18 @@ impl IconTextures {
     }
 }
 
+/// Size of a Feather icon's shape on its 24-unit grid, between stroke centers.
+fn feather_extent(button: TitleBarButton) -> f64 {
+    match button {
+        TitleBarButton::Minimize => 14.,
+        TitleBarButton::Maximize => 18.,
+        TitleBarButton::Close => 12.,
+    }
+}
+
 /// Draws a Feather icon (feathericons.com, MIT license) from its 24 × 24 SVG paths.
+///
+/// Every icon is centered on (12, 12).
 fn draw_feather_icon(cr: &cairo::Context, button: TitleBarButton) {
     match button {
         // <line x1="5" y1="12" x2="19" y2="12"/>
@@ -554,26 +655,23 @@ fn draw_feather_icon(cr: &cairo::Context, button: TitleBarButton) {
     }
 }
 
-fn render_icon(
-    renderer: &mut GlesRenderer,
-    button: TitleBarButton,
-    scale: f64,
-    color: Color,
-) -> anyhow::Result<TextureBuffer<GlesTexture>> {
-    let _span = tracy_client::span!("title_bar::render_icon");
-
+/// Draws a window control icon into an image `ICON_SIZE` logical pixels wide.
+fn draw_icon(button: TitleBarButton, scale: f64, color: Color) -> anyhow::Result<ImageSurface> {
     let size: i32 = to_physical_precise_round(scale, ICON_SIZE);
     ensure!(size > 0);
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, size, size)?;
     let cr = cairo::Context::new(&surface)?;
 
-    // Feather icons are drawn on a 24 × 24 grid.
-    let grid_scale = f64::from(size) / 24.;
+    // Scale the Feather shape around its center so that it is ICON_GLYPH wide.
+    let grid_scale = ICON_GLYPH * scale / feather_extent(button);
+    let center = f64::from(size) / 2.;
+    cr.translate(center, center);
     cr.scale(grid_scale, grid_scale);
+    cr.translate(-12., -12.);
     draw_feather_icon(&cr, button);
 
-    // Keep the stroke at 2 logical pixels whatever the icon size.
+    // Keep the stroke at 2 logical pixels whatever the scaling.
     cr.set_line_width(ICON_STROKE * scale / grid_scale);
     cr.set_line_cap(LineCap::Round);
     cr.set_line_join(LineJoin::Round);
@@ -582,18 +680,39 @@ fn render_icon(
     cr.stroke()?;
 
     drop(cr);
-    let data = surface.take_data().unwrap();
+    Ok(surface)
+}
+
+fn render_icon(
+    renderer: &mut GlesRenderer,
+    button: TitleBarButton,
+    scale: f64,
+    color: Color,
+) -> anyhow::Result<TextureBuffer<GlesTexture>> {
+    let _span = tracy_client::span!("title_bar::render_icon");
+
+    let surface = draw_icon(button, scale, color)?;
+    upload(renderer, surface, scale)
+}
+
+/// Uploads a cairo image as a texture.
+fn upload(
+    renderer: &mut GlesRenderer,
+    surface: ImageSurface,
+    scale: f64,
+) -> anyhow::Result<TextureBuffer<GlesTexture>> {
+    let size = (surface.width(), surface.height());
+    let data = surface.take_data()?;
     let texture = TextureBuffer::from_memory(
         renderer,
         &data,
         Fourcc::Argb8888,
-        (size, size),
+        size,
         false,
         scale,
         Transform::Normal,
         Vec::new(),
     )?;
-
     Ok(texture)
 }
 
@@ -609,10 +728,11 @@ mod tests {
 
     #[test]
     fn controls_sit_on_the_right_in_order() {
-        // Right padding 16, then x, square and minus, 36 wide each.
-        let close = WIDTH - 16. - 18.;
-        let maximize = close - 36.;
-        let minimize = maximize - 36.;
+        // Right padding 17, then x, square and minus, 38 wide each: the close icon's center is
+        // 36 from the edge.
+        let close = WIDTH - 36.;
+        let maximize = close - 38.;
+        let minimize = maximize - 38.;
 
         let button = |b| Some(TitleBarHit::Button(b));
         assert_eq!(hit_at(close, 18.), button(TitleBarButton::Close));
@@ -638,8 +758,109 @@ mod tests {
 
     #[test]
     fn title_never_runs_into_the_controls() {
-        // 16 + 3 × 36 + 8 = 132 on each side, since the title stays centered.
-        assert_eq!(max_title_width(800.), 800. - 264.);
+        // 17 + 3 × 38 + 8 = 139 on each side, since the title stays centered.
+        assert_eq!(max_title_width(800.), 800. - 278.);
         assert_eq!(max_title_width(200.), 0.);
+    }
+
+    /// Bounding box (x, y, width, height) of an image's visible pixels.
+    fn ink(surface: &mut ImageSurface) -> (i32, i32, i32, i32) {
+        let (w, h, stride) = (surface.width(), surface.height(), surface.stride());
+        let data = surface.data().unwrap();
+        let (mut x0, mut y0, mut x1, mut y1) = (w, h, -1, -1);
+        for y in 0..h {
+            for x in 0..w {
+                // ARGB32 is native-endian; alpha is the high byte.
+                let px = &data[(y * stride + x * 4) as usize..][..4];
+                let alpha = u32::from_ne_bytes(px.try_into().unwrap()) >> 24;
+                if alpha > 127 {
+                    x0 = x0.min(x);
+                    y0 = y0.min(y);
+                    x1 = x1.max(x);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    }
+
+    #[test]
+    fn controls_look_the_same_size() {
+        // As in the deck's mockup: minus, square and x are equally wide, and centered.
+        for scale in [1., 1.5, 2.] {
+            let color = LIGHT.text;
+            let mut widths = vec![];
+            for button in BUTTONS {
+                let mut surface = draw_icon(button, scale, color).unwrap();
+                let size = surface.width();
+                let (x, y, w, h) = ink(&mut surface);
+                // Centered in the texture (within a pixel).
+                assert!((2 * x + w - size).abs() <= 1, "{button:?} at {scale}");
+                assert!((2 * y + h - size).abs() <= 1, "{button:?} at {scale}");
+                widths.push(w);
+            }
+
+            // 8 px shape plus the 2 px stroke.
+            let expected = (10. * scale).round() as i32;
+            for w in widths {
+                assert!((w - expected).abs() <= 1, "width {w}, expected {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn controls_highlight_while_hovered_and_press_while_held() {
+        let hovered = ControlsState {
+            hovered: Some(TitleBarButton::Close),
+            pressed: None,
+        };
+        assert_eq!(hovered.highlighted(), Some((TitleBarButton::Close, false)));
+
+        let held = ControlsState {
+            hovered: Some(TitleBarButton::Close),
+            pressed: Some(TitleBarButton::Close),
+        };
+        assert_eq!(held.highlighted(), Some((TitleBarButton::Close, true)));
+
+        // Held, but the pointer slid onto another control: that one is only hovered.
+        let slid = ControlsState {
+            hovered: Some(TitleBarButton::Maximize),
+            pressed: Some(TitleBarButton::Close),
+        };
+        assert_eq!(slid.highlighted(), Some((TitleBarButton::Maximize, false)));
+
+        // Held, but the pointer left the controls: nothing is highlighted.
+        let left = ControlsState {
+            hovered: None,
+            pressed: Some(TitleBarButton::Close),
+        };
+        assert_eq!(left.highlighted(), None);
+    }
+
+    /// Writes the title and icons, drawn by the code above, to raw ARGB files for a visual check.
+    ///
+    /// Run with `PORCELAIN_PREVIEW_DIR=dir cargo test -- --ignored preview`.
+    #[test]
+    #[ignore]
+    fn preview() {
+        let dir = std::env::var("PORCELAIN_PREVIEW_DIR").unwrap();
+        let save = |name: &str, mut surface: ImageSurface| {
+            let (w, h, stride) = (surface.width(), surface.height(), surface.stride());
+            let data = surface.data().unwrap().to_vec();
+            let header = format!("{w} {h} {stride}\n");
+            let mut bytes = header.into_bytes();
+            bytes.extend(data);
+            std::fs::write(format!("{dir}/{name}.argb"), bytes).unwrap();
+        };
+        for scale in [1., 2.] {
+            for (palette, mode) in [(&LIGHT, "light"), (&DARK, "dark")] {
+                let (title, _, _) = draw_title("Documents", scale, palette.text, 600.).unwrap();
+                save(&format!("title-{mode}-{scale}"), title);
+                for button in BUTTONS {
+                    let icon = draw_icon(button, scale, palette.text).unwrap();
+                    save(&format!("icon-{button:?}-{mode}-{scale}"), icon);
+                }
+            }
+        }
     }
 }

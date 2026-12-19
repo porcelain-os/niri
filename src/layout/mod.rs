@@ -323,6 +323,11 @@ pub trait LayoutElement {
         None
     }
 
+    /// Porcelain: hover and press state of the title bar controls.
+    fn title_bar_controls(&self) -> title_bar::ControlsState {
+        title_bar::ControlsState::default()
+    }
+
     /// Porcelain: whether the window is minimized.
     ///
     /// A minimized window stays in the floating layout, hidden and unfocusable, until it is
