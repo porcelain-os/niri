@@ -24,6 +24,8 @@ pub struct Layout {
     pub gaps: f64,
     pub struts: Struts,
     pub background_color: Color,
+    /// Porcelain: windows open floating unless a window rule says otherwise.
+    pub floating_by_default: bool,
 }
 
 impl Default for Layout {
@@ -52,6 +54,7 @@ impl Default for Layout {
                 PresetSize::Proportion(2. / 3.),
             ],
             background_color: DEFAULT_BACKGROUND_COLOR,
+            floating_by_default: true,
         }
     }
 }
@@ -68,6 +71,7 @@ impl MergeWith<LayoutPart> for Layout {
             always_center_single_column,
             empty_workspace_above_first,
             gaps,
+            floating_by_default,
         );
 
         merge_clone!(
@@ -126,6 +130,8 @@ pub struct LayoutPart {
     pub struts: Option<Struts>,
     #[knuffel(child)]
     pub background_color: Option<Color>,
+    #[knuffel(child)]
+    pub floating_by_default: Option<Flag>,
 }
 
 #[derive(knuffel::Decode, Debug, Clone, Copy, PartialEq)]

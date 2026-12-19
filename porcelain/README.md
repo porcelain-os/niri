@@ -6,10 +6,13 @@ upstream.
 
 ## What we change
 
-- Windows open floating and centered by default (`src/window/mod.rs`,
-  `compute_open_floating`). Tile a window with the window rule
-  `open-floating false`; `Mod+V` still toggles a window between floating
-  and tiling.
+- Windows open floating and centered, at the size the app picks, by default.
+  The new setting `layout { floating-by-default false; }` brings back
+  upstream's tiling; the window rule `open-floating false` tiles one app;
+  `Mod+V` still toggles a window between floating and tiling. Code:
+  `compute_open_floating` in `src/window/mod.rs`, tests in
+  `src/tests/porcelain.rs`. Upstream's tests run with tiling (see
+  `Fixture::with_config`), so they keep passing unchanged.
 - Defaults: no focus ring (the design deck has no window outline) and no
   hotkey overlay at login. A config can still turn either back on.
 

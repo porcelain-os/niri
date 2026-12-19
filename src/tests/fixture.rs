@@ -28,7 +28,14 @@ impl Fixture {
         Self::with_config(Config::default())
     }
 
-    pub fn with_config(config: Config) -> Self {
+    pub fn with_config(mut config: Config) -> Self {
+        // Porcelain: upstream's tests expect windows to tile by default.
+        config.layout.floating_by_default = false;
+        Self::with_porcelain_config(config)
+    }
+
+    /// Porcelain: a fixture that keeps Porcelain's defaults (windows float).
+    pub fn with_porcelain_config(config: Config) -> Self {
         let event_loop = EventLoop::try_new().unwrap();
         let handle = event_loop.handle();
 
