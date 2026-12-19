@@ -2632,6 +2632,9 @@ impl State {
             }
         }
 
+        // Porcelain: hover on title bar controls.
+        self.update_title_bar_hover();
+
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.
         self.niri.queue_redraw_all();
@@ -2729,6 +2732,9 @@ impl State {
                 self.niri.layout.dnd_update(output, pos_within_output);
             }
         }
+
+        // Porcelain: hover on title bar controls.
+        self.update_title_bar_hover();
 
         // Redraw to update the cursor position.
         // FIXME: redraw only outputs overlapping the cursor.

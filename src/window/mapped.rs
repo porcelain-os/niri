@@ -23,6 +23,7 @@ use wayland_backend::server::Credentials;
 
 use super::{ResolvedWindowRules, WindowRef};
 use crate::handlers::KdeDecorationsModeState;
+use crate::layout::title_bar::ControlsState;
 use crate::layout::{
     ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
     LayoutElementRenderSnapshot, SizingMode,
@@ -137,6 +138,9 @@ pub struct Mapped {
 
     /// Porcelain: last click on the compositor-drawn title bar, for double-click tracking.
     last_title_bar_click: Cell<Option<Duration>>,
+
+    /// Porcelain: hover and press state of the title bar controls.
+    title_bar_controls: Cell<ControlsState>,
 
     /// Porcelain: whether the window is minimized (hidden until activated).
     is_minimized: bool,
@@ -308,6 +312,7 @@ impl Mapped {
             interactive_resize: None,
             last_interactive_resize_start: Cell::new(None),
             last_title_bar_click: Cell::new(None),
+            title_bar_controls: Cell::new(ControlsState::default()),
             is_minimized: false,
             is_windowed_fullscreen: false,
             is_pending_windowed_fullscreen: false,
@@ -506,6 +511,11 @@ impl Mapped {
     /// Porcelain: last click on the compositor-drawn title bar.
     pub fn last_title_bar_click(&self) -> &Cell<Option<Duration>> {
         &self.last_title_bar_click
+    }
+
+    /// Porcelain: sets the hover and press state of the title bar controls.
+    pub fn set_title_bar_controls(&self, controls: ControlsState) {
+        self.title_bar_controls.set(controls);
     }
 
     pub fn render_for_screen_cast<R: NiriRenderer>(
@@ -1374,6 +1384,11 @@ impl LayoutElement for Mapped {
     // Porcelain: the title for compositor-drawn title bars.
     fn title(&self) -> Option<String> {
         with_toplevel_role(self.toplevel(), |role| role.title.clone())
+    }
+
+    // Porcelain: title bar hover and press.
+    fn title_bar_controls(&self) -> ControlsState {
+        self.title_bar_controls.get()
     }
 
     // Porcelain: minimized windows.

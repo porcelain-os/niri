@@ -14,7 +14,7 @@ use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::Proxy as _;
 
 use super::*;
-use crate::layout::title_bar::{TitleBarButton, TitleBarHit};
+use crate::layout::title_bar::{ControlsState, TitleBarButton, TitleBarHit};
 
 /// Opens an 800 × 600 window on a 1920 × 1080 output, asking for `mode` decorations if any.
 fn open_window(mode: Option<Mode>) -> (Fixture, ClientId, WlSurface) {
@@ -98,20 +98,20 @@ fn window_without_decoration_protocol_has_no_title_bar() {
 fn title_bar_hits() {
     let (mut f, _, _) = open_window(Some(Mode::ServerSide));
 
-    // The bar spans x 560..1360 and y 222..258. Controls sit on the right: 16 px padding, then
-    // 36 px for each of x, square and minus.
+    // The bar spans x 560..1360 and y 222..258. Controls sit on the right, 38 px apart, the
+    // close icon's center 36 px from the edge.
     let y = 240.;
     let button = |b| Some(TitleBarHit::Button(b));
     assert_eq!(
-        title_bar_hit(&mut f, 1360. - 34., y),
+        title_bar_hit(&mut f, 1360. - 36., y),
         button(TitleBarButton::Close)
     );
     assert_eq!(
-        title_bar_hit(&mut f, 1360. - 70., y),
+        title_bar_hit(&mut f, 1360. - 74., y),
         button(TitleBarButton::Maximize)
     );
     assert_eq!(
-        title_bar_hit(&mut f, 1360. - 106., y),
+        title_bar_hit(&mut f, 1360. - 112., y),
         button(TitleBarButton::Minimize)
     );
     assert_eq!(title_bar_hit(&mut f, 960., y), Some(TitleBarHit::Drag));
@@ -315,4 +315,120 @@ fn app_minimize_button_minimizes() {
 
     assert!(is_minimized(&mut f, &window));
     assert_eq!(focused(&mut f), None);
+}
+
+// Hover and press.
+
+fn move_pointer(f: &mut Fixture, x: f64, y: f64) {
+    use smithay::input::pointer::MotionEvent;
+    use smithay::utils::SERIAL_COUNTER;
+
+    let state = f.niri_state();
+    state.niri.pointer_visibility = crate::niri::PointerVisibility::Visible;
+    let pointer = state.niri.seat.get_pointer().unwrap();
+    let event = MotionEvent {
+        location: Point::from((x, y)),
+        serial: SERIAL_COUNTER.next_serial(),
+        time: 0,
+    };
+    pointer.motion(state, None, &event);
+    state.update_title_bar_hover();
+}
+
+fn left_button(f: &mut Fixture, pressed: bool) {
+    use smithay::backend::input::ButtonState;
+    use smithay::input::pointer::ButtonEvent;
+    use smithay::utils::SERIAL_COUNTER;
+
+    const BTN_LEFT: u32 = 0x110;
+    let state = f.niri_state();
+    let pointer = state.niri.seat.get_pointer().unwrap();
+    let serial = SERIAL_COUNTER.next_serial();
+    if pressed {
+        let window = state.niri.window_under_cursor().unwrap().window.clone();
+        assert!(state.on_title_bar_press(&window, BTN_LEFT, serial));
+    } else {
+        let event = ButtonEvent {
+            button: BTN_LEFT,
+            state: ButtonState::Released,
+            serial,
+            time: 0,
+        };
+        pointer.button(state, &event);
+        pointer.frame(state);
+    }
+}
+
+fn controls(f: &mut Fixture) -> ControlsState {
+    use crate::layout::LayoutElement as _;
+    f.niri()
+        .layout
+        .windows()
+        .next()
+        .unwrap()
+        .1
+        .title_bar_controls()
+}
+
+#[test]
+fn hovering_a_control_highlights_it() {
+    let (mut f, _, _) = open_window(Some(Mode::ServerSide));
+    let y = 240.;
+
+    move_pointer(&mut f, 1360. - 36., y);
+    assert_eq!(controls(&mut f).hovered, Some(TitleBarButton::Close));
+
+    move_pointer(&mut f, 1360. - 112., y);
+    assert_eq!(controls(&mut f).hovered, Some(TitleBarButton::Minimize));
+
+    // The title area and the window body highlight nothing.
+    move_pointer(&mut f, 960., y);
+    assert_eq!(controls(&mut f), ControlsState::default());
+    move_pointer(&mut f, 960., 400.);
+    assert_eq!(controls(&mut f), ControlsState::default());
+}
+
+#[test]
+fn pressing_a_control_acts_on_release() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+    let _ = f.client(id).window(&surface).recent_configures();
+    let y = 240.;
+
+    // Press maximize: it looks pressed.
+    move_pointer(&mut f, 1360. - 74., y);
+    left_button(&mut f, true);
+    let held = ControlsState {
+        hovered: Some(TitleBarButton::Maximize),
+        pressed: Some(TitleBarButton::Maximize),
+    };
+    assert_eq!(controls(&mut f), held);
+
+    // Release on it: the window maximizes, and nothing stays pressed.
+    left_button(&mut f, false);
+    f.double_roundtrip(id);
+    assert_eq!(controls(&mut f).pressed, None);
+    let configures = f.client(id).window(&surface).format_recent_configures();
+    assert!(configures.contains("Maximized"), "{configures}");
+}
+
+#[test]
+fn sliding_off_a_pressed_control_cancels_it() {
+    let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
+    let _ = f.client(id).window(&surface).recent_configures();
+    let y = 240.;
+
+    move_pointer(&mut f, 1360. - 74., y);
+    left_button(&mut f, true);
+
+    // Slide to the title: maximize no longer looks pressed.
+    move_pointer(&mut f, 960., y);
+    assert_eq!(controls(&mut f).hovered, None);
+    assert_eq!(controls(&mut f).pressed, Some(TitleBarButton::Maximize));
+
+    // Releasing there does nothing.
+    left_button(&mut f, false);
+    f.double_roundtrip(id);
+    assert_eq!(controls(&mut f), ControlsState::default());
+    let configures = f.client(id).window(&surface).format_recent_configures();
+    assert!(!configures.contains("Maximized"), "{configures}");
 }
