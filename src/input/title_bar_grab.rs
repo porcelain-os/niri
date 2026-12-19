@@ -2,8 +2,8 @@
 //!
 //! - Dragging the bar moves the window (the same move niri does for client-side title bars).
 //! - Double-clicking it maximizes or restores the window.
-//! - The minimize, maximize and close buttons act on release, and only if the pointer is still
-//!   over the button it pressed, like on a Mac.
+//! - The minimize, maximize and close buttons act on release, and only if the pointer is still over
+//!   the button it pressed, like on a Mac.
 
 use smithay::backend::input::ButtonState;
 use smithay::desktop::Window;
