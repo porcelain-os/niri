@@ -2,8 +2,9 @@
 # Built by .github/workflows/porcelain-rpm.yml through porcelain/build-rpm.sh.
 # Packaging follows Fedora's niri.spec and upstream's niri.spec.rpkg.
 
-# Keep line tables in the binary (upstream's release profile) so panic
-# backtraces stay readable without a debuginfo package.
+# One package, no debuginfo subpackage. We strip debug info in cargo (below)
+# but keep symbols, so panic backtraces still name functions. rpm's own strip
+# would remove the symbols too, so it's turned off.
 %global debug_package %{nil}
 %global __strip /bin/true
 
@@ -66,6 +67,10 @@ mkdir -p .cargo
 cat %{SOURCE2} >> .cargo/config.toml
 
 %build
+# Fedora's build flags force full debuginfo (a ~500 MB binary) and a single
+# codegen unit; use niri's release profile instead (thin LTO).
+unset RUSTFLAGS
+export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 export NIRI_BUILD_VERSION_STRING="%{version}-%{porcelain_release} (Porcelain, %{commit})"
 cargo build --release --frozen --offline
 
