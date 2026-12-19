@@ -31,6 +31,8 @@ BuildRequires:  rust >= 1.88
 BuildRequires:  clang
 BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
+# Some tests use a surfaceless EGL renderer.
+BuildRequires:  mesa-libEGL
 BuildRequires:  pkgconfig(cairo-gobject)
 BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  pkgconfig(gbm)
@@ -105,3 +107,7 @@ install -Dpm0644 _niri -t %{buildroot}%{zsh_completions_dir}
 %{bash_completions_dir}/niri.bash
 %{fish_completions_dir}/niri.fish
 %{zsh_completions_dir}/_niri
+
+%changelog
+* Sat Dec 19 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-1.porcelain
+- Floating windows by default; focus ring off; no hotkey overlay at login
