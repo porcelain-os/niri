@@ -13,6 +13,11 @@ use single_pixel_buffer::v1::client::wp_single_pixel_buffer_manager_v1::WpSingle
 use smithay::reexports::wayland_protocols::wp::single_pixel_buffer;
 use smithay::reexports::wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use smithay::reexports::wayland_protocols::wp::viewporter::client::wp_viewporter::WpViewporter;
+// Porcelain: xdg-decoration, for title bar tests.
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_decoration_manager_v1::ZxdgDecorationManagerV1;
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::{
+    self, ZxdgToplevelDecorationV1,
+};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_toplevel::{self, XdgToplevel};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
@@ -55,6 +60,8 @@ pub struct State {
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub spbm: Option<WpSinglePixelBufferManagerV1>,
     pub viewporter: Option<WpViewporter>,
+    // Porcelain: xdg-decoration, for title bar tests.
+    pub decoration_manager: Option<ZxdgDecorationManagerV1>,
 
     pub windows: Vec<Window>,
     pub layers: Vec<LayerSurface>,
@@ -71,6 +78,8 @@ pub struct Window {
     pub pending_configure: Configure,
     pub configures_received: Vec<(u32, Configure)>,
     pub close_requested: bool,
+    /// Porcelain: the decoration mode the compositor last configured, if any.
+    pub decoration_mode: Option<zxdg_toplevel_decoration_v1::Mode>,
 
     pub configures_looked_at: usize,
 }
@@ -181,6 +190,7 @@ impl Client {
             layer_shell: None,
             spbm: None,
             viewporter: None,
+            decoration_manager: None,
             windows: Vec::new(),
             layers: Vec::new(),
         };
@@ -266,6 +276,7 @@ impl State {
             pending_configure: Configure::default(),
             configures_received: Vec::new(),
             close_requested: false,
+            decoration_mode: None,
 
             configures_looked_at: 0,
         };
@@ -518,6 +529,10 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == WpViewporter::interface().name {
                     let version = min(version, WpViewporter::interface().version);
                     state.viewporter = Some(registry.bind(name, version, qh, ()));
+                } else if interface == ZxdgDecorationManagerV1::interface().name {
+                    // Porcelain: xdg-decoration, for title bar tests.
+                    let version = min(version, ZxdgDecorationManagerV1::interface().version);
+                    state.decoration_manager = Some(registry.bind(name, version, qh, ()));
                 } else if interface == WlOutput::interface().name {
                     let version = min(version, WlOutput::interface().version);
                     let output = registry.bind(name, version, qh, ());
@@ -773,5 +788,54 @@ impl Dispatch<WpViewport, ()> for State {
         _qhandle: &QueueHandle<Self>,
     ) {
         unreachable!()
+    }
+}
+
+// Porcelain: xdg-decoration, for title bar tests.
+impl State {
+    /// Asks for `mode` decorations on the window with `surface`, like Qt (server-side) or an app
+    /// that draws its own title bar (client-side) would.
+    pub fn request_decoration(
+        &mut self,
+        surface: &WlSurface,
+        mode: zxdg_toplevel_decoration_v1::Mode,
+    ) {
+        let manager = self.decoration_manager.as_ref().unwrap();
+        let window = self.windows.iter().find(|w| w.surface == *surface).unwrap();
+        let decoration =
+            manager.get_toplevel_decoration(&window.xdg_toplevel, &self.qh, surface.clone());
+        decoration.set_mode(mode);
+    }
+}
+
+impl Dispatch<ZxdgDecorationManagerV1, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &ZxdgDecorationManagerV1,
+        _event: <ZxdgDecorationManagerV1 as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        unreachable!()
+    }
+}
+
+impl Dispatch<ZxdgToplevelDecorationV1, WlSurface> for State {
+    fn event(
+        state: &mut Self,
+        _proxy: &ZxdgToplevelDecorationV1,
+        event: <ZxdgToplevelDecorationV1 as wayland_client::Proxy>::Event,
+        surface: &WlSurface,
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+        match event {
+            zxdg_toplevel_decoration_v1::Event::Configure { mode } => {
+                let window = state.window(surface);
+                window.decoration_mode = mode.into_result().ok();
+            }
+            _ => unreachable!(),
+        }
     }
 }

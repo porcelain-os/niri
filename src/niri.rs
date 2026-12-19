@@ -2642,7 +2642,10 @@ impl Niri {
         let config = self.config.borrow();
         let data = Arc::new(ClientState {
             compositor_state: Default::default(),
-            can_view_decoration_globals: config.prefer_no_csd,
+            // Porcelain: every client sees the decoration protocols, so apps that accept
+            // server-side decorations (Qt, Electron, Xwayland) get our title bar. Apps that ask
+            // for client-side decorations (GTK, libadwaita) keep drawing their own.
+            can_view_decoration_globals: true,
             primary_selection_disabled: config.clipboard.disable_primary,
             restricted,
             credentials_unknown,
@@ -3272,6 +3275,19 @@ impl Niri {
     pub fn window_under_cursor(&self) -> Option<&Mapped> {
         let pos = self.seat.get_pointer().unwrap().current_location();
         self.window_under(pos)
+    }
+
+    /// Porcelain: what the position hits on a compositor-drawn title bar, if anything.
+    ///
+    /// Only the title bar of the window under the position counts, so layer surfaces and
+    /// other windows above it win.
+    pub fn title_bar_under(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::layout::title_bar::TitleBarHit> {
+        self.window_under(pos)?;
+        let (output, pos_within_output) = self.output_under(pos)?;
+        self.layout.title_bar_under(output, pos_within_output)
     }
 
     /// Returns contents under the given point.

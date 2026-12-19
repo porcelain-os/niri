@@ -1,0 +1,274 @@
+//! Porcelain: pointer handling for compositor-drawn title bars.
+//!
+//! - Dragging the bar moves the window (the same move niri does for client-side title bars).
+//! - Double-clicking it maximizes or restores the window.
+//! - The minimize, maximize and close buttons act on release, and only if the pointer is still
+//!   over the button it pressed, like on a Mac.
+
+use smithay::backend::input::ButtonState;
+use smithay::desktop::Window;
+use smithay::input::pointer::{
+    AxisFrame, ButtonEvent, Focus, GestureHoldBeginEvent, GestureHoldEndEvent,
+    GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+    GestureSwipeEndEvent, GestureSwipeUpdateEvent, GrabStartData as PointerGrabStartData,
+    MotionEvent, PointerGrab, PointerInnerHandle, RelativeMotionEvent,
+};
+use smithay::input::SeatHandler;
+use smithay::utils::{Logical, Point, Serial};
+
+use super::move_grab::MoveGrab;
+use super::{PointerOrTouchStartData, DOUBLE_CLICK_TIME};
+use crate::layout::title_bar::{TitleBarButton, TitleBarHit};
+use crate::niri::State;
+use crate::utils::get_monotonic_time;
+
+impl State {
+    /// Handles a left-button press that may be on a compositor-drawn title bar.
+    ///
+    /// `window` is the window under the pointer. Returns `true` if the press was on its title bar.
+    pub(super) fn on_title_bar_press(
+        &mut self,
+        window: &Window,
+        button_code: u32,
+        serial: Serial,
+    ) -> bool {
+        let pointer = self.niri.seat.get_pointer().unwrap();
+        if pointer.is_grabbed() {
+            return false;
+        }
+
+        let location = pointer.current_location();
+        let Some(hit) = self.niri.title_bar_under(location) else {
+            return false;
+        };
+
+        let start_data = PointerGrabStartData {
+            focus: None,
+            button: button_code,
+            location,
+        };
+
+        match hit {
+            TitleBarHit::Drag => {
+                if self.is_title_bar_double_click(window) {
+                    self.niri.layout.toggle_maximized(window);
+                    // The window was handled; its release is ours too.
+                    self.niri.suppressed_buttons.insert(button_code);
+                    return true;
+                }
+
+                // The same grab as a client-side title bar drag (xdg_toplevel.move).
+                let start_data = PointerOrTouchStartData::Pointer(start_data);
+                if let Some(grab) = MoveGrab::new(self, start_data, window.clone(), true, None) {
+                    pointer.set_grab(self, grab, serial, Focus::Clear);
+                }
+            }
+            TitleBarHit::Button(button) => {
+                let grab = TitleBarButtonGrab {
+                    start_data,
+                    window: window.clone(),
+                    button,
+                };
+                pointer.set_grab(self, grab, serial, Focus::Clear);
+            }
+        }
+
+        true
+    }
+
+    /// Records a click on `window`'s title bar and returns whether it completes a double-click.
+    fn is_title_bar_double_click(&self, window: &Window) -> bool {
+        let Some((_, mapped)) = self
+            .niri
+            .layout
+            .windows()
+            .find(|(_, m)| m.window == *window)
+        else {
+            return false;
+        };
+
+        let time = get_monotonic_time();
+        let last = mapped.last_title_bar_click().replace(Some(time));
+        if last.is_some_and(|last| time.saturating_sub(last) <= DOUBLE_CLICK_TIME) {
+            // A third click starts over rather than toggling again.
+            mapped.last_title_bar_click().set(None);
+            return true;
+        }
+
+        false
+    }
+
+    /// Runs a title bar button's action on `window`.
+    fn on_title_bar_button(&mut self, window: &Window, button: TitleBarButton) {
+        match button {
+            TitleBarButton::Minimize => {
+                // PENDING-MINIMIZE
+                let _ = window;
+            }
+            TitleBarButton::Maximize => {
+                self.niri.layout.toggle_maximized(window);
+            }
+            TitleBarButton::Close => {
+                if let Some((_, mapped)) = self
+                    .niri
+                    .layout
+                    .windows()
+                    .find(|(_, m)| m.window == *window)
+                {
+                    mapped.toplevel().send_close();
+                }
+            }
+        }
+
+        // FIXME: granular.
+        self.niri.queue_redraw_all();
+    }
+}
+
+/// Holds a pressed title bar button until release.
+pub struct TitleBarButtonGrab {
+    start_data: PointerGrabStartData<State>,
+    window: Window,
+    button: TitleBarButton,
+}
+
+impl PointerGrab<State> for TitleBarButtonGrab {
+    fn motion(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        _focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+        event: &MotionEvent,
+    ) {
+        // No window gets pointer events while a button is held.
+        handle.motion(data, None, event);
+    }
+
+    fn relative_motion(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        _focus: Option<(<State as SeatHandler>::PointerFocus, Point<f64, Logical>)>,
+        event: &RelativeMotionEvent,
+    ) {
+        handle.relative_motion(data, None, event);
+    }
+
+    fn button(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &ButtonEvent,
+    ) {
+        if event.state != ButtonState::Released || event.button != self.start_data.button {
+            return;
+        }
+
+        // Act only if the pointer is still over the same button of the same window.
+        let location = handle.current_location();
+        let window = self.window.clone();
+        let button = self.button;
+        let same_window = data
+            .niri
+            .window_under(location)
+            .is_some_and(|mapped| mapped.window == window);
+        let same_button = data.niri.title_bar_under(location) == Some(TitleBarHit::Button(button));
+
+        handle.unset_grab(self, data, event.serial, event.time, true);
+
+        if same_window && same_button {
+            data.on_title_bar_button(&window, button);
+        }
+    }
+
+    fn axis(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        details: AxisFrame,
+    ) {
+        handle.axis(data, details);
+    }
+
+    fn frame(&mut self, data: &mut State, handle: &mut PointerInnerHandle<'_, State>) {
+        handle.frame(data);
+    }
+
+    fn gesture_swipe_begin(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GestureSwipeBeginEvent,
+    ) {
+        handle.gesture_swipe_begin(data, event);
+    }
+
+    fn gesture_swipe_update(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GestureSwipeUpdateEvent,
+    ) {
+        handle.gesture_swipe_update(data, event);
+    }
+
+    fn gesture_swipe_end(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GestureSwipeEndEvent,
+    ) {
+        handle.gesture_swipe_end(data, event);
+    }
+
+    fn gesture_pinch_begin(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GesturePinchBeginEvent,
+    ) {
+        handle.gesture_pinch_begin(data, event);
+    }
+
+    fn gesture_pinch_update(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GesturePinchUpdateEvent,
+    ) {
+        handle.gesture_pinch_update(data, event);
+    }
+
+    fn gesture_pinch_end(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GesturePinchEndEvent,
+    ) {
+        handle.gesture_pinch_end(data, event);
+    }
+
+    fn gesture_hold_begin(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GestureHoldBeginEvent,
+    ) {
+        handle.gesture_hold_begin(data, event);
+    }
+
+    fn gesture_hold_end(
+        &mut self,
+        data: &mut State,
+        handle: &mut PointerInnerHandle<'_, State>,
+        event: &GestureHoldEndEvent,
+    ) {
+        handle.gesture_hold_end(data, event);
+    }
+
+    fn start_data(&self) -> &PointerGrabStartData<State> {
+        &self.start_data
+    }
+
+    fn unset(&mut self, _data: &mut State) {}
+}

@@ -1584,6 +1584,20 @@ impl<W: LayoutElement> Monitor<W> {
         ws.resize_edges_under(pos_within_output - geo.loc)
     }
 
+    /// Porcelain: what a point hits on a compositor-drawn title bar, if anything.
+    pub fn title_bar_under(
+        &self,
+        pos_within_output: Point<f64, Logical>,
+    ) -> Option<super::title_bar::TitleBarHit> {
+        // In the overview, a click activates the window instead.
+        if self.overview_progress.is_some() {
+            return None;
+        }
+
+        let (ws, geo) = self.workspace_under(pos_within_output)?;
+        ws.title_bar_under(pos_within_output - geo.loc)
+    }
+
     pub(super) fn insert_position(
         &self,
         pos_within_output: Point<f64, Logical>,

@@ -64,6 +64,8 @@ pub mod scroll_swipe_gesture;
 pub mod scroll_tracker;
 pub mod spatial_movement_grab;
 pub mod swipe_tracker;
+// Porcelain: clicks on compositor-drawn title bars.
+pub mod title_bar_grab;
 pub mod touch_overview_grab;
 pub mod touch_resize_grab;
 
@@ -2870,6 +2872,18 @@ impl State {
                         // scrolling when e.g. Mod+MMB clicking on a partially off-screen window.
                         return;
                     }
+                }
+            }
+
+            // Porcelain: drag, double-click and buttons on compositor-drawn title bars. This
+            // grabs the pointer, so the window is then only activated below. Mod+click and the
+            // overview keep their usual meaning.
+            if button == Some(MouseButton::Left)
+                && !is_overview_open
+                && !modifiers_from_state(mods).contains(mod_key.to_modifiers())
+            {
+                if let Some(window) = self.niri.window_under_cursor().map(|m| m.window.clone()) {
+                    self.on_title_bar_press(&window, button_code, serial);
                 }
             }
 

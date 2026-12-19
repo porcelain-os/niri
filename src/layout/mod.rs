@@ -85,6 +85,8 @@ pub mod scrolling;
 pub mod shadow;
 pub mod tab_indicator;
 pub mod tile;
+// Porcelain: compositor-drawn title bars.
+pub mod title_bar;
 pub mod workspace;
 
 #[cfg(test)]
@@ -316,6 +318,11 @@ pub trait LayoutElement {
         self.rules().geometry_corner_radius.unwrap_or_default()
     }
 
+    /// Porcelain: the window title, shown on compositor-drawn title bars.
+    fn title(&self) -> Option<String> {
+        None
+    }
+
     fn is_child_of(&self, parent: &Self) -> bool;
 
     fn rules(&self) -> &ResolvedWindowRules;
@@ -393,6 +400,8 @@ pub struct Options {
     pub gestures: niri_config::Gestures,
     pub overview: niri_config::Overview,
     pub blur: niri_config::Blur,
+    // Porcelain: appearance of compositor-drawn title bars.
+    pub porcelain: niri_config::Porcelain,
     // Debug flags.
     pub disable_resize_throttling: bool,
     pub disable_transactions: bool,
@@ -654,6 +663,7 @@ impl Options {
             gestures: config.gestures,
             overview: config.overview,
             blur: config.blur,
+            porcelain: config.porcelain,
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,
             deactivate_unfocused_windows: config.debug.deactivate_unfocused_windows,
@@ -2339,6 +2349,23 @@ impl<W: LayoutElement> Layout<W> {
     ) -> Option<ResizeEdge> {
         let mon = self.monitor_for_output(output)?;
         mon.resize_edges_under(pos_within_output)
+    }
+
+    /// Porcelain: what the pointer hits on a compositor-drawn title bar, if anything.
+    pub fn title_bar_under(
+        &self,
+        output: &Output,
+        pos_within_output: Point<f64, Logical>,
+    ) -> Option<title_bar::TitleBarHit> {
+        if self
+            .interactive_moved_window_under(output, pos_within_output)
+            .is_some()
+        {
+            return None;
+        }
+
+        let mon = self.monitor_for_output(output)?;
+        mon.title_bar_under(pos_within_output)
     }
 
     pub fn workspace_under(
