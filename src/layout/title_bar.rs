@@ -139,6 +139,9 @@ struct Palette {
     glow: Color,
 }
 
+/// How strong the hover glow is (the user's choice: 35% of the first version).
+const GLOW_STRENGTH: f32 = 0.35;
+
 const LIGHT: Palette = Palette {
     // #223149
     text: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 1.),
@@ -149,7 +152,7 @@ const LIGHT: Palette = Palette {
     // #F7F9FC
     solid: Color::new_unpremul(247. / 255., 249. / 255., 252. / 255., 1.),
     // Hover (the user's choice): a soft glow around the icon's strokes, in the accent color.
-    glow: Color::new_unpremul(53. / 255., 87. / 255., 127. / 255., 0.6),
+    glow: Color::new_unpremul(53. / 255., 87. / 255., 127. / 255., 0.6 * GLOW_STRENGTH),
 };
 
 const DARK: Palette = Palette {
@@ -162,7 +165,7 @@ const DARK: Palette = Palette {
     // #2E2F34
     solid: Color::new_unpremul(46. / 255., 47. / 255., 52. / 255., 1.),
     // Hover: a soft white glow (the dark accent is white 90%).
-    glow: Color::new_unpremul(1., 1., 1., 0.9),
+    glow: Color::new_unpremul(1., 1., 1., 0.9 * GLOW_STRENGTH),
 };
 
 fn palette(config: niri_config::Porcelain) -> &'static Palette {
