@@ -1,0 +1,7 @@
+# Generated from Porcelain's design tokens. Don't edit this crate: change tokens.toml in
+# the design repository and sync. tests/untouched.rs checks these fingerprints.
+d6fcdd729f6ae51e  Cargo.toml
+0479ff94b6b9b364  src/lib.rs
+0abc224de45fd3ab  src/tokens.rs
+1300672aad397dd9  niri/porcelain.kdl
+15bcb66878f680da  tests/untouched.rs

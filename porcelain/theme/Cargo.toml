@@ -1,0 +1,13 @@
+# Generated from Porcelain's design tokens: don't edit this crate. Change the tokens in the design
+# repository and sync them (see MANIFEST); a test fails if a file here was edited by hand.
+[package]
+name = "porcelain-theme"
+description = "Porcelain's design tokens: colors, sizes and timings"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+# No dependencies, on purpose: the compositor, the shell and apps all build with it.
+[dependencies]

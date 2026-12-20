@@ -1,0 +1,105 @@
+// Porcelain's look for niri: window gaps, glass, window animations and corner radii.
+// Generated from tokens.toml by tokens-gen. Don't edit it: change tokens.toml.
+// niri's config.kdl includes this file.
+
+layout {
+    // space.window-gap
+    gaps 16
+
+    // color.desktop-bottom (light): the desktop's base color. The wallpaper covers it.
+    background-color "#EEF2F8"
+}
+
+// glass: the deck's Glass Material.
+blur {
+    passes 3
+    offset 3
+    noise 0.02
+    saturation 1.8
+}
+
+// motion: the deck's Motion slides.
+animations {
+    // A window opens: it settles a little past its size.
+    window-open {
+        duration-ms 220
+        curve "cubic-bezier" 0.3 1.25 0.6 1.0
+    }
+
+    // A window closes.
+    window-close {
+        duration-ms 160
+        curve "cubic-bezier" 0.22 1.0 0.36 1.0
+    }
+
+    // Maximize and unmaximize: the frame glides, the contents are not stretched.
+    window-resize {
+        duration-ms 240
+        curve "cubic-bezier" 0.22 1.0 0.36 1.0
+    }
+
+    // Windows moving to make room.
+    window-movement {
+        duration-ms 240
+        curve "cubic-bezier" 0.22 1.0 0.36 1.0
+    }
+
+    // The view scrolling sideways between windows.
+    horizontal-view-movement {
+        duration-ms 240
+        curve "cubic-bezier" 0.22 1.0 0.36 1.0
+    }
+
+    // Workspaces sit side by side and slide horizontally.
+    workspace-switch {
+        duration-ms 300
+        curve "cubic-bezier" 0.22 1.0 0.36 1.0
+    }
+
+    // The Overview zooms out and in.
+    overview-open-close {
+        duration-ms 280
+        curve "cubic-bezier" 0.22 1.0 0.36 1.0
+    }
+}
+
+// radius.window: every window has rounded corners, maximized ones too.
+window-rule {
+    geometry-corner-radius 16
+    clip-to-geometry true
+}
+
+// The top bar is glass; its menus and popups too, with radius.menu corners.
+layer-rule {
+    match namespace="^porcelain-bar$"
+
+    background-effect {
+        blur true
+        xray false
+    }
+
+    popups {
+        geometry-corner-radius 12
+        background-effect {
+            blur true
+        }
+    }
+}
+
+// The dock is glass with radius.window corners; its menus and popups too, with radius.menu corners.
+layer-rule {
+    match namespace="^porcelain-dock$"
+
+    geometry-corner-radius 16
+    background-effect {
+        blur true
+        xray false
+    }
+
+    popups {
+        geometry-corner-radius 12
+        background-effect {
+            blur true
+        }
+    }
+}
