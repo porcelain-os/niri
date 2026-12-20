@@ -15,9 +15,11 @@ use std::cell::RefCell;
 use std::cmp::min;
 
 use anyhow::ensure;
+use niri_config::porcelain::theme::{self, title_bar};
+use niri_config::porcelain::{color, GLIDE};
 use niri_config::{Color, CornerRadius, GradientInterpolation};
 use pangocairo::cairo::{self, ImageSurface, LineCap, LineJoin};
-use pangocairo::pango::{EllipsizeMode, FontDescription};
+use pangocairo::pango::{self, EllipsizeMode, FontDescription};
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
@@ -38,53 +40,46 @@ use crate::render_helpers::RenderCtx;
 use crate::utils::{round_logical_in_physical, to_physical_precise_round};
 
 /// Height of the title bar in logical pixels.
-pub const HEIGHT: f64 = 36.;
-
-/// Title font: Red Hat Display, the interface font from the deck.
-///
-/// Sizes and spacing below are measured from the deck's Prototype Desktop mockup, scaled so its
-/// title bar is [`HEIGHT`] tall.
-const FONT: &str = "Red Hat Display 15px";
+pub const HEIGHT: f64 = title_bar::HEIGHT;
 
 /// Size of the texture each window control icon is drawn into, in logical pixels.
-const ICON_SIZE: f64 = 28.;
+const ICON_SIZE: f64 = title_bar::ICON_BOX;
 
 /// Size of each control's Feather shape (between stroke centers), in logical pixels.
 ///
 /// Feather's minus, square and x have different sizes on its 24-unit grid (14, 18 and 12 units),
 /// which made the square look much bigger than the x. The mockup draws all three the same size,
-/// so each one is scaled to this size; with the stroke they all look 11 pixels.
-const ICON_GLYPH: f64 = 10.;
+/// so each one is scaled to this size.
+const ICON_GLYPH: f64 = title_bar::GLYPH;
 
 /// Stroke width of the Feather icons in logical pixels: thin, per the deck.
-const ICON_STROKE: f64 = 1.;
-
-// Spacing: the controls sit in a 6 px frame. Each one has a 24 px square clickable area,
-// centered in the 36 px bar, so 6 px from the bar's top and bottom; the close area is 6 px from
-// the right edge too, and the areas are 4 px apart.
+const ICON_STROKE: f64 = theme::icon::STROKE;
 
 /// How far the hover glow spreads around an icon's strokes (its blur radius).
-const GLOW_RADIUS: f64 = 6.;
+const GLOW_RADIUS: f64 = theme::icon::GLOW_RADIUS;
 
-/// Width of the clickable area of each window control: 24 px and the gap to the next one.
-const BUTTON_WIDTH: f64 = 28.;
+/// Width of the clickable area of each window control: its square and the gap to the next one.
+const BUTTON_WIDTH: f64 = title_bar::BUTTON_WIDTH;
 
-/// Space between the rightmost clickable area and the window edge (the 6 px frame, minus half
-/// the 4 px gap that each clickable area includes).
-const RIGHT_PADDING: f64 = 4.;
+/// Space between the rightmost clickable area and the window edge.
+const RIGHT_PADDING: f64 = title_bar::RIGHT_PADDING;
 
 /// Minimum space between the title and the controls.
-const TITLE_GAP: f64 = 12.;
+const TITLE_GAP: f64 = title_bar::TITLE_GAP;
 
 /// How long the hover glow takes to fade in and out.
-const HOVER_FADE_IN_MS: u32 = 150;
-const HOVER_FADE_OUT_MS: u32 = 220;
+const HOVER_FADE_IN_MS: u32 = theme::motion::HOVER_IN_MS;
+const HOVER_FADE_OUT_MS: u32 = theme::motion::HOVER_OUT_MS;
 /// The title crossfades between its focused and unfocused colors.
-const FOCUS_FADE_MS: u32 = 150;
+const FOCUS_FADE_MS: u32 = theme::motion::FOCUS_FADE_MS;
 
-/// The deck's "calm glide" curve, for every title bar fade.
-const GLIDE: niri_config::animations::Curve =
-    niri_config::animations::Curve::CubicBezier(0.22, 1., 0.36, 1.);
+/// The title font: Red Hat Display at the window title size.
+fn font() -> FontDescription {
+    let mut font = FontDescription::new();
+    font.set_family(theme::font::FAMILY);
+    font.set_absolute_size(theme::font::WINDOW_TITLE * f64::from(pango::SCALE));
+    font
+}
 
 /// Window controls, left to right.
 pub const BUTTONS: [TitleBarButton; 3] = [
@@ -145,34 +140,26 @@ struct Palette {
     glow: Color,
 }
 
-/// How strong the hover glow is (the user's choice: 35% of the first version).
-const GLOW_STRENGTH: f32 = 0.35;
+/// How strong the hover glow is.
+const GLOW_STRENGTH: f32 = theme::icon::GLOW_STRENGTH as f32;
+/// A pressed control's glow dims to this fraction.
+const PRESSED_GLOW: f32 = theme::icon::PRESSED_GLOW as f32;
 
-const LIGHT: Palette = Palette {
-    // #223149
-    text: Color::new_unpremul(34. / 255., 49. / 255., 73. / 255., 1.),
-    // #516078
-    secondary_text: Color::new_unpremul(81. / 255., 96. / 255., 120. / 255., 1.),
-    // White 55%
-    glass_tint: Color::new_unpremul(1., 1., 1., 0.55),
-    // #F7F9FC
-    solid: Color::new_unpremul(247. / 255., 249. / 255., 252. / 255., 1.),
-    // Hover (the user's choice): a soft glow around the icon's strokes, in the accent color.
-    glow: Color::new_unpremul(53. / 255., 87. / 255., 127. / 255., 0.6 * GLOW_STRENGTH),
-};
+const LIGHT: Palette = Palette::of(&theme::LIGHT);
+const DARK: Palette = Palette::of(&theme::DARK);
 
-const DARK: Palette = Palette {
-    // #FFFFFF
-    text: Color::new_unpremul(1., 1., 1., 1.),
-    // White 85%
-    secondary_text: Color::new_unpremul(1., 1., 1., 0.85),
-    // White 8%
-    glass_tint: Color::new_unpremul(1., 1., 1., 0.08),
-    // #2E2F34
-    solid: Color::new_unpremul(46. / 255., 47. / 255., 52. / 255., 1.),
-    // Hover: a soft white glow (the dark accent is white 90%).
-    glow: Color::new_unpremul(1., 1., 1., 0.9 * GLOW_STRENGTH),
-};
+impl Palette {
+    const fn of(palette: &theme::Palette) -> Self {
+        Self {
+            text: color(palette.text),
+            secondary_text: color(palette.secondary_text),
+            glass_tint: color(palette.glass_tint),
+            solid: color(palette.solid),
+            // Hover: a soft glow around the icon's strokes, in the accent color.
+            glow: color(palette.glow.fade(GLOW_STRENGTH)),
+        }
+    }
+}
 
 fn palette(config: niri_config::Porcelain) -> &'static Palette {
     if config.dark_mode {
@@ -487,7 +474,7 @@ impl TitleBar {
             }
             if let (Some(hover), true) = (&hover, hovered) {
                 if let Some(glow) = &hover.glows {
-                    let strength = if self.hover_pressed { 0.5 } else { 1. };
+                    let strength = if self.hover_pressed { PRESSED_GLOW } else { 1. };
                     let texture = &glow[idx];
                     let alpha = alpha * strength;
                     push_texture(texture.clone(), at(texture.logical_size()), alpha, push);
@@ -667,7 +654,7 @@ fn draw_title(
     ensure!(!title.is_empty());
     ensure!(max_width > 0.);
 
-    let mut font = FontDescription::from_string(FONT);
+    let mut font = font();
     font.set_absolute_size(to_physical_precise_round(scale, font.size()));
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;

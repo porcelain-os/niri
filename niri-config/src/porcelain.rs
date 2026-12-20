@@ -8,6 +8,10 @@
 //! }
 //! ```
 
+pub use porcelain_theme as theme;
+
+use crate::animations::Curve;
+use crate::appearance::Color;
 use crate::utils::{Flag, MergeWith};
 
 /// Porcelain OS appearance settings.
@@ -20,7 +24,7 @@ pub struct Porcelain {
     pub dark_mode: bool,
     /// Draw glass as a solid color, without blur or translucency.
     pub reduce_transparency: bool,
-    /// Replace scaling, sliding and settling with plain 120 ms fades.
+    /// Replace scaling, sliding and settling with plain fades.
     pub reduce_motion: bool,
 }
 
@@ -41,7 +45,20 @@ impl MergeWith<PorcelainPart> for Porcelain {
 }
 
 /// Porcelain: Reduce motion's fade, which replaces scales, slides and settles.
-pub const REDUCED_MOTION_MS: u32 = 120;
+pub const REDUCED_MOTION_MS: u32 = theme::motion::REDUCED_FADE_MS;
+
+/// Porcelain: "calm glide", the curve for everything.
+pub const GLIDE: Curve = curve(theme::motion::GLIDE);
+
+/// Porcelain: a design token curve, as niri's.
+pub const fn curve(curve: theme::Curve) -> Curve {
+    Curve::CubicBezier(curve.x1, curve.y1, curve.x2, curve.y2)
+}
+
+/// Porcelain: a design token color, as niri's.
+pub const fn color(color: theme::Color) -> Color {
+    Color::new_unpremul(color.r, color.g, color.b, color.a)
+}
 
 impl Porcelain {
     /// The animations to use: with Reduce motion, every window animation is a plain 120 ms

@@ -88,6 +88,9 @@ install -Dpm0644 resources/niri-shutdown.target -t %{buildroot}%{_userunitdir}
 install -Dpm0644 niri.bash -t %{buildroot}%{bash_completions_dir}
 install -Dpm0644 niri.fish -t %{buildroot}%{fish_completions_dir}
 install -Dpm0644 _niri -t %{buildroot}%{zsh_completions_dir}
+# Porcelain's niri settings from the design tokens (gaps, blur, animations, corner radii),
+# for config.kdl to include.
+install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/niri
 
 %post
 %systemd_user_post niri.service
@@ -109,6 +112,8 @@ install -Dpm0644 _niri -t %{buildroot}%{zsh_completions_dir}
 %{_datadir}/xdg-desktop-portal/niri-portals.conf
 %{_userunitdir}/niri.service
 %{_userunitdir}/niri-shutdown.target
+%dir %{_datadir}/niri/
+%{_datadir}/niri/porcelain.kdl
 %{bash_completions_dir}/niri.bash
 %{fish_completions_dir}/niri.fish
 %{zsh_completions_dir}/_niri

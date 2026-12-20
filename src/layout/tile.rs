@@ -1,6 +1,7 @@
 use core::f64;
 use std::rc::Rc;
 
+use niri_config::porcelain::theme;
 use niri_config::utils::MergeWith as _;
 use niri_config::{Color, CornerRadius, GradientInterpolation};
 use niri_ipc::WindowLayout;
@@ -180,10 +181,10 @@ struct MoveAnimation {
 }
 
 /// Porcelain: minimizing shrinks the window toward the dock (the bottom centre of the screen
-/// until there is one) while it fades out, in 260 ms; restoring plays it backwards.
-const MINIMIZE_MS: u32 = 260;
+/// until there is one) while it fades out; restoring plays it backwards.
+const MINIMIZE_MS: u32 = theme::motion::MINIMIZE_MS;
 /// How small a minimized window gets as it reaches the dock.
-const MINIMIZE_TO_SCALE: f64 = 0.2;
+const MINIMIZE_TO_SCALE: f64 = theme::motion::MINIMIZE_TO_SCALE;
 
 #[derive(Debug)]
 struct MinimizeAnimation {
@@ -523,7 +524,7 @@ impl<W: LayoutElement> Tile<W> {
         } else {
             niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
                 duration_ms: MINIMIZE_MS,
-                curve: niri_config::animations::Curve::CubicBezier(0.22, 1., 0.36, 1.),
+                curve: niri_config::porcelain::GLIDE,
             })
         };
         let config = niri_config::Animation {
@@ -1868,12 +1869,12 @@ impl<W: LayoutElement> Tile<W> {
 }
 
 /// Porcelain: how far the invisible resize band reaches outside a window's edges.
-pub const RESIZE_BAND_OUTSIDE: f64 = 6.;
+pub const RESIZE_BAND_OUTSIDE: f64 = theme::window::RESIZE_BAND_OUTSIDE;
 /// Porcelain: how far the resize band reaches inside a window's edges.
-pub const RESIZE_BAND_INSIDE: f64 = 2.;
+pub const RESIZE_BAND_INSIDE: f64 = theme::window::RESIZE_BAND_INSIDE;
 /// Porcelain: how far from a corner, along an edge, the band resizes both edges (the windows'
 /// corner radius).
-pub const RESIZE_BAND_CORNER: f64 = 16.;
+pub const RESIZE_BAND_CORNER: f64 = theme::window::RESIZE_BAND_CORNER;
 
 /// Porcelain: which edges a point resizes on the band around a rectangle of `size` at (0, 0).
 fn resize_band_edges(size: Size<f64, Logical>, point: Point<f64, Logical>) -> Option<ResizeEdge> {

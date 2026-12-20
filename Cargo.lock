@@ -2272,6 +2272,7 @@ dependencies = [
  "pipewire",
  "pkg-config",
  "png",
+ "porcelain-theme",
  "profiling",
  "proptest",
  "proptest-derive",
@@ -2304,6 +2305,7 @@ dependencies = [
  "knuffel",
  "miette",
  "niri-ipc",
+ "porcelain-theme",
  "pretty_assertions",
  "regex",
  "smithay",
@@ -2909,6 +2911,10 @@ dependencies = [
  "rustix 1.1.4",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "porcelain-theme"
+version = "0.1.0"
 
 [[package]]
 name = "ppv-lite86"

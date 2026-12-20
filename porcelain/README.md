@@ -49,6 +49,14 @@ upstream.
 - Defaults: no focus ring (the design deck has no window outline) and no
   hotkey overlay at login. A config can still turn either back on.
 
+- Design values come from Porcelain's design tokens: `porcelain/theme` is
+  generated from them and copied in (don't edit it; a test checks it against
+  its `MANIFEST`). `src/tests/porcelain_design_values.rs` fails on a color,
+  size or timing written into Porcelain's code instead. The RPM installs the
+  tokens' niri settings (gaps, glass, window animations, corner radii, the
+  shell's layer rules) as `/usr/share/niri/porcelain.kdl`, for a config to
+  `include`.
+
 Every change is marked with a `Porcelain:` comment, so upstream merges stay
 easy to read. We change defaults before deleting code, and delete code only
 where it won't make pulling upstream fixes painful.

@@ -33,7 +33,7 @@ use crate::utils::{
 };
 
 /// Porcelain: the most workspaces a monitor can have (the user's call after testing).
-pub const MAX_WORKSPACES: usize = 9;
+pub const MAX_WORKSPACES: usize = niri_config::porcelain::theme::window::MAX_WORKSPACES;
 
 /// Amount of touchpad movement to scroll the height of one workspace.
 const WORKSPACE_GESTURE_MOVEMENT: f64 = 300.;

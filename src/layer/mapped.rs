@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use niri_config::animations::{Curve, EasingParams, Kind as AnimKind};
+use niri_config::porcelain::theme;
 use niri_config::utils::MergeWith as _;
 use niri_config::{Config, LayerRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
@@ -75,11 +76,11 @@ pub struct MappedLayer {
     animations_off: bool,
 }
 
-/// Porcelain: menus open in 140 ms, fading in and growing from 96% out of the corner they hang
-/// from; they close in 100 ms, fading out (the deck's Motion · Shell slide).
-const POPUP_OPEN_MS: u32 = 140;
-const POPUP_CLOSE_MS: u32 = 100;
-const POPUP_FROM_SCALE: f64 = 0.96;
+/// Porcelain: menus open fading in and growing out of the corner they hang from; they close
+/// fading out (the deck's Motion · Shell slide).
+const POPUP_OPEN_MS: u32 = theme::motion::POPUP_OPEN_MS;
+const POPUP_CLOSE_MS: u32 = theme::motion::POPUP_CLOSE_MS;
+const POPUP_FROM_SCALE: f64 = theme::motion::POPUP_FROM_SCALE;
 
 #[derive(Debug, Default)]
 struct PopupMotion {
@@ -192,8 +193,7 @@ impl MappedLayer {
             || motion.shown.values().any(|p| p.open.is_some())
     }
 
-    /// Porcelain: a popup animation: the deck's glide curve, or a plain 120 ms fade with Reduce
-    /// motion.
+    /// Porcelain: a popup animation: the deck's glide curve, or a plain fade with Reduce motion.
     fn popup_animation(&self, duration_ms: u32) -> Animation {
         let kind = if self.reduce_motion {
             AnimKind::Easing(EasingParams {
@@ -203,7 +203,7 @@ impl MappedLayer {
         } else {
             AnimKind::Easing(EasingParams {
                 duration_ms,
-                curve: Curve::CubicBezier(0.22, 1., 0.36, 1.),
+                curve: niri_config::porcelain::GLIDE,
             })
         };
         let config = niri_config::Animation {
