@@ -4644,7 +4644,7 @@ impl<W: LayoutElement> Layout<W> {
                 .last()
                 .is_some_and(|last| last.id() == wsid)
             {
-                monitor.add_workspace_bottom();
+                monitor.add_empty_workspace_bottom();
             }
         }
     }
