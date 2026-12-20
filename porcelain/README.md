@@ -70,3 +70,10 @@ match `porcelain/niri.spec`) publishes a GitHub Release with the RPMs and
 Build an RPM locally in a Fedora container:
 
     porcelain/build-rpm.sh
+
+## License
+
+niri and our changes to it are GPL-3.0-or-later ([LICENSE](../LICENSE)). The title bar's
+minus, square and x are Feather icons (feathericons.com), © 2013-2023 Cole Bemis, under the MIT
+license: see [feather-LICENSE.txt](feather-LICENSE.txt). The package ships that text beside
+niri's license.
