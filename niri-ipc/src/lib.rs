@@ -1324,6 +1324,12 @@ pub struct Window {
     pub is_floating: bool,
     /// Whether this window requests your attention.
     pub is_urgent: bool,
+    /// Porcelain: whether this window is maximized (or about to be).
+    ///
+    /// The shell hides the top bar and the dock while a maximized window is on the active
+    /// workspace.
+    #[serde(default)]
+    pub is_maximized: bool,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.

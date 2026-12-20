@@ -3929,3 +3929,31 @@ proptest! {
         check_ops_with_options(options, ops);
     }
 }
+
+// Porcelain: at most nine workspaces. Windows moved down past the ninth stay on it.
+#[test]
+fn workspaces_stop_at_nine() {
+    let mut ops = vec![Op::AddOutput(1)];
+    for id in 0..12 {
+        ops.push(Op::AddWindow {
+            params: TestWindowParams::new(id),
+        });
+        for _ in 0..12 {
+            ops.push(Op::MoveWindowToWorkspaceDown(true));
+        }
+    }
+    for _ in 0..12 {
+        ops.push(Op::FocusWorkspaceDown);
+    }
+
+    let layout = check_ops(ops);
+
+    let MonitorSet::Normal { monitors, .. } = layout.monitor_set else {
+        unreachable!()
+    };
+    assert_eq!(
+        monitors[0].workspaces.len(),
+        crate::layout::monitor::MAX_WORKSPACES
+    );
+    assert!(monitors[0].workspaces[8].has_windows());
+}

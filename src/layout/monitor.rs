@@ -32,6 +32,9 @@ use crate::utils::{
     output_size, round_logical_in_physical, round_logical_in_physical_max1, ResizeEdge,
 };
 
+/// Porcelain: the most workspaces a monitor can have (the user's call after testing).
+pub const MAX_WORKSPACES: usize = 9;
+
 /// Amount of touchpad movement to scroll the height of one workspace.
 const WORKSPACE_GESTURE_MOVEMENT: f64 = 300.;
 
@@ -430,6 +433,14 @@ impl<W: LayoutElement> Monitor<W> {
         self.add_workspace_at(self.workspaces.len());
     }
 
+    /// Porcelain: adds the empty workspace at the end, unless the monitor already has the most
+    /// workspaces allowed; then the last one may hold windows.
+    pub fn add_empty_workspace_bottom(&mut self) {
+        if self.workspaces.len() < MAX_WORKSPACES {
+            self.add_workspace_bottom();
+        }
+    }
+
     pub fn activate_workspace(&mut self, idx: usize) {
         self.activate_workspace_with_anim_config(idx, None);
     }
@@ -545,7 +556,7 @@ impl<W: LayoutElement> Monitor<W> {
         }
 
         if workspace_idx == self.workspaces.len() - 1 {
-            self.add_workspace_bottom();
+            self.add_empty_workspace_bottom();
         }
         if self.options.layout.empty_workspace_above_first && workspace_idx == 0 {
             self.add_workspace_top();
@@ -582,7 +593,7 @@ impl<W: LayoutElement> Monitor<W> {
 
         if workspace_idx == self.workspaces.len() - 1 {
             // Insert a new empty workspace.
-            self.add_workspace_bottom();
+            self.add_empty_workspace_bottom();
         }
 
         if self.options.layout.empty_workspace_above_first && workspace_idx == 0 {
@@ -641,6 +652,15 @@ impl<W: LayoutElement> Monitor<W> {
                     self.active_workspace_idx -= 1;
                 }
             }
+        }
+
+        // Porcelain: with fewer than the most workspaces, there is an empty one at the end again.
+        if self
+            .workspaces
+            .last()
+            .is_some_and(|ws| ws.has_windows_or_name())
+        {
+            self.add_empty_workspace_bottom();
         }
 
         // Special case handling when empty_workspace_above_first is set and all workspaces
@@ -1251,7 +1271,7 @@ impl<W: LayoutElement> Monitor<W> {
 
         if new_idx == self.workspaces.len() - 1 {
             // Insert a new empty workspace.
-            self.add_workspace_bottom();
+            self.add_empty_workspace_bottom();
         }
 
         if self.options.layout.empty_workspace_above_first && self.active_workspace_idx == 0 {
@@ -1277,7 +1297,7 @@ impl<W: LayoutElement> Monitor<W> {
 
         if self.active_workspace_idx == self.workspaces.len() - 1 {
             // Insert a new empty workspace.
-            self.add_workspace_bottom();
+            self.add_empty_workspace_bottom();
         }
 
         if self.options.layout.empty_workspace_above_first && new_idx == 0 {
@@ -1309,7 +1329,7 @@ impl<W: LayoutElement> Monitor<W> {
         if new_idx > old_idx {
             if new_idx == self.workspaces.len() - 1 {
                 // Insert a new empty workspace.
-                self.add_workspace_bottom();
+                self.add_empty_workspace_bottom();
             }
 
             if self.options.layout.empty_workspace_above_first && old_idx == 0 {
@@ -1319,7 +1339,7 @@ impl<W: LayoutElement> Monitor<W> {
         } else {
             if old_idx == self.workspaces.len() - 1 {
                 // Insert a new empty workspace.
-                self.add_workspace_bottom();
+                self.add_empty_workspace_bottom();
             }
 
             if self.options.layout.empty_workspace_above_first && new_idx == 0 {
@@ -2112,8 +2132,10 @@ impl<W: LayoutElement> Monitor<W> {
             assert!(after_idx < self.workspaces.len());
         }
 
+        // Porcelain: unless the monitor has the most workspaces allowed.
+        let full = self.workspaces.len() >= MAX_WORKSPACES;
         assert!(
-            !self.workspaces.last().unwrap().has_windows(),
+            full || !self.workspaces.last().unwrap().has_windows(),
             "monitor must have an empty workspace in the end"
         );
         if self.options.layout.empty_workspace_above_first {
@@ -2124,7 +2146,7 @@ impl<W: LayoutElement> Monitor<W> {
         }
 
         assert!(
-            self.workspaces.last().unwrap().name.is_none(),
+            full || self.workspaces.last().unwrap().name.is_none(),
             "monitor must have an unnamed workspace in the end"
         );
         if self.options.layout.empty_workspace_above_first {
