@@ -2394,6 +2394,7 @@ mod tests {
             porcelain: Porcelain {
                 dark_mode: false,
                 reduce_transparency: false,
+                reduce_motion: false,
             },
         }
         "#);

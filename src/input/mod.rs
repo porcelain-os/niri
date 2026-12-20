@@ -658,6 +658,18 @@ impl State {
             touch.cancel(self);
         }
 
+        // Porcelain: with Reduce motion, switching workspaces and opening or closing the
+        // overview crossfade the screen in 120 ms instead of sliding or zooming.
+        if self.niri.config.borrow().porcelain.reduce_motion
+            && crossfades_with_reduce_motion(&action)
+        {
+            let duration =
+                Duration::from_millis(u64::from(niri_config::porcelain::REDUCED_MOTION_MS));
+            self.backend.with_primary_renderer(|renderer| {
+                self.niri.do_screen_crossfade(renderer, Some(0), duration);
+            });
+        }
+
         match action {
             Action::Quit(skip_confirmation) => {
                 if !skip_confirmation && self.niri.exit_confirm_dialog.show() {
@@ -5470,4 +5482,31 @@ mod tests {
             None,
         );
     }
+}
+
+/// Porcelain: actions that slide between workspaces or zoom the overview, which Reduce motion
+/// turns into a crossfade.
+fn crossfades_with_reduce_motion(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::FocusWorkspace(_)
+            | Action::FocusWorkspaceDown
+            | Action::FocusWorkspaceUp
+            | Action::FocusWorkspacePrevious
+            | Action::FocusWorkspaceDownUnderMouse
+            | Action::FocusWorkspaceUpUnderMouse
+            | Action::FocusWindowOrWorkspaceDown
+            | Action::FocusWindowOrWorkspaceUp
+            | Action::MoveWindowToWorkspace(..)
+            | Action::MoveWindowToWorkspaceDown(..)
+            | Action::MoveWindowToWorkspaceUp(..)
+            | Action::MoveColumnToWorkspace(..)
+            | Action::MoveColumnToWorkspaceDown(..)
+            | Action::MoveColumnToWorkspaceUp(..)
+            | Action::MoveWindowDownOrToWorkspaceDown
+            | Action::MoveWindowUpOrToWorkspaceUp
+            | Action::ToggleOverview
+            | Action::OpenOverview
+            | Action::CloseOverview
+    )
 }

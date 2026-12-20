@@ -282,11 +282,12 @@ impl ClosingWindow {
 
         let elem = PrimaryGpuTextureRenderElement(elem);
 
+        // Porcelain: a closing window only fades out; it doesn't shrink.
         let center = self.geo_size.to_point().downscale(2.);
         let elem = RescaleRenderElement::from_element(
             elem,
             (center - offset).to_physical_precise_round(scale),
-            ((1. - clamped_progress) / 5. + 0.8).max(0.),
+            1.,
         );
 
         let mut location = self.pos + offset;

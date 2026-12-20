@@ -573,7 +573,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         };
 
         // Porcelain: activating a minimized window restores it.
-        self.tiles[idx].window_mut().set_minimized(false);
+        self.restore_minimized(idx);
 
         self.active_window_id = Some(id.clone());
         true
@@ -585,7 +585,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         };
 
         // Porcelain: activating a minimized window restores it.
-        self.tiles[idx].window_mut().set_minimized(false);
+        self.restore_minimized(idx);
 
         self.raise_window(idx, 0);
         self.active_window_id = Some(id.clone());
@@ -603,6 +603,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
         };
 
         self.tiles[idx].window_mut().set_minimized(true);
+        let target = self.minimize_target(idx);
+        self.tiles[idx].animate_minimize(true, target);
 
         if self
             .interactive_resize
@@ -618,6 +620,26 @@ impl<W: LayoutElement> FloatingSpace<W> {
         }
 
         true
+    }
+
+    /// Porcelain: restores a minimized window, growing back from the dock.
+    fn restore_minimized(&mut self, idx: usize) {
+        if self.tiles[idx].window().is_minimized() {
+            self.tiles[idx].window_mut().set_minimized(false);
+            let target = self.minimize_target(idx);
+            self.tiles[idx].animate_minimize(false, target);
+        }
+    }
+
+    /// Porcelain: where a minimized window shrinks to, relative to its tile: the bottom centre
+    /// of the screen, until there is a dock.
+    fn minimize_target(&self, idx: usize) -> Point<f64, Logical> {
+        let pos = self.data[idx].logical_pos;
+        let bottom_centre = Point::from((
+            self.working_area.loc.x + self.working_area.size.w / 2.,
+            self.working_area.loc.y + self.working_area.size.h,
+        ));
+        bottom_centre - pos
     }
 
     /// Porcelain: the topmost window that isn't minimized.
@@ -1123,8 +1145,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
         let active = self.active_window_id.clone();
         for (tile, tile_pos) in self.tiles_with_render_positions() {
-            // Porcelain: minimized windows are hidden.
-            if tile.window().is_minimized() {
+            // Porcelain: minimized windows are hidden, once they have shrunk away.
+            if tile.window().is_minimized() && !tile.is_minimize_animating() {
                 continue;
             }
 

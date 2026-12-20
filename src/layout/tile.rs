@@ -4,12 +4,15 @@ use std::rc::Rc;
 use niri_config::utils::MergeWith as _;
 use niri_config::{Color, CornerRadius, GradientInterpolation};
 use niri_ipc::WindowLayout;
+use smithay::backend::renderer::element::utils::{
+    Relocate, RelocateRenderElement, RescaleRenderElement,
+};
 use smithay::backend::renderer::element::{Element, Kind};
 use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 
 use super::focus_ring::{FocusRing, FocusRingRenderElement};
-use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
+use super::opening_window::{OpenAnimation, OpeningWindowRenderElement, OPEN_FROM_SCALE};
 use super::shadow::Shadow;
 use super::title_bar::{self, TitleBar, TitleBarHit, TitleBarRenderElement};
 use super::{
@@ -105,6 +108,9 @@ pub struct Tile<W: LayoutElement> {
     /// The animation of the tile's opacity.
     pub(super) alpha_animation: Option<AlphaAnimation>,
 
+    /// Porcelain: minimizing or restoring.
+    minimize_animation: Option<MinimizeAnimation>,
+
     /// Offset during the initial interactive move rubberband.
     pub(super) interactive_move_offset: Point<f64, Logical>,
 
@@ -173,6 +179,21 @@ struct MoveAnimation {
     from: f64,
 }
 
+/// Porcelain: minimizing shrinks the window toward the dock (the bottom centre of the screen
+/// until there is one) while it fades out, in 260 ms; restoring plays it backwards.
+const MINIMIZE_MS: u32 = 260;
+/// How small a minimized window gets as it reaches the dock.
+const MINIMIZE_TO_SCALE: f64 = 0.2;
+
+#[derive(Debug)]
+struct MinimizeAnimation {
+    /// 0 shown, 1 minimized.
+    anim: Animation,
+    /// Where it shrinks to, relative to the tile's top left corner.
+    target: Point<f64, Logical>,
+    offscreen: OffscreenBuffer,
+}
+
 #[derive(Debug)]
 pub(super) struct AlphaAnimation {
     pub(super) anim: Animation,
@@ -223,6 +244,7 @@ impl<W: LayoutElement> Tile<W> {
             move_x_animation: None,
             move_y_animation: None,
             alpha_animation: None,
+            minimize_animation: None,
             interactive_move_offset: Point::from((0., 0.)),
             unmap_snapshot: None,
             rounded_corner_damage: Default::default(),
@@ -477,6 +499,48 @@ impl<W: LayoutElement> Tile<W> {
                 self.alpha_animation = None;
             }
         }
+
+        if let Some(minimize) = &self.minimize_animation {
+            if minimize.anim.is_done() {
+                self.minimize_animation = None;
+            }
+        }
+    }
+
+    /// Porcelain: animates minimizing (toward `target`, relative to the tile) or restoring,
+    /// from wherever an unfinished one is.
+    pub fn animate_minimize(&mut self, minimized: bool, target: Point<f64, Logical>) {
+        let (from, offscreen) = match self.minimize_animation.take() {
+            Some(old) => (old.anim.clamped_value().clamp(0., 1.), old.offscreen),
+            None => (if minimized { 0. } else { 1. }, OffscreenBuffer::default()),
+        };
+        let to = if minimized { 1. } else { 0. };
+        let kind = if self.options.porcelain.reduce_motion {
+            niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
+                duration_ms: niri_config::porcelain::REDUCED_MOTION_MS,
+                curve: niri_config::animations::Curve::Linear,
+            })
+        } else {
+            niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
+                duration_ms: MINIMIZE_MS,
+                curve: niri_config::animations::Curve::CubicBezier(0.22, 1., 0.36, 1.),
+            })
+        };
+        let config = niri_config::Animation {
+            off: self.options.animations.off,
+            kind,
+        };
+        self.minimize_animation = Some(MinimizeAnimation {
+            anim: Animation::new(self.clock.clone(), from, to, 0., config),
+            target,
+            offscreen,
+        });
+    }
+
+    /// Porcelain: whether a minimize or restore is playing (a minimized window is drawn until
+    /// it has shrunk away).
+    pub fn is_minimize_animating(&self) -> bool {
+        self.minimize_animation.is_some()
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
@@ -488,6 +552,7 @@ impl<W: LayoutElement> Tile<W> {
 
     pub fn are_transitions_ongoing(&self) -> bool {
         self.open_animation.is_some()
+            || self.minimize_animation.is_some()
             || self.resize_animation.is_some()
             || self.move_x_animation.is_some()
             || self.move_y_animation.is_some()
@@ -619,13 +684,22 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn start_open_animation(&mut self) {
-        self.open_animation = Some(OpenAnimation::new(Animation::new(
-            self.clock.clone(),
-            0.,
-            1.,
-            0.,
-            self.options.animations.window_open.anim,
-        )));
+        // Porcelain: fade in growing from 94%, or just fade in with Reduce motion.
+        let from_scale = if self.options.porcelain.reduce_motion {
+            1.
+        } else {
+            OPEN_FROM_SCALE
+        };
+        self.open_animation = Some(OpenAnimation::new(
+            Animation::new(
+                self.clock.clone(),
+                0.,
+                1.,
+                0.,
+                self.options.animations.window_open.anim,
+            ),
+            from_scale,
+        ));
     }
 
     pub fn resize_animation(&self) -> Option<&Animation> {
@@ -1511,7 +1585,57 @@ impl<W: LayoutElement> Tile<W> {
         let mut pushed = false;
         self.window().set_offscreen_data(None);
 
-        if let Some(open) = &self.open_animation {
+        // Porcelain: minimizing shrinks toward the dock and fades; restoring reverses it.
+        if let Some(minimize) = &self.minimize_animation {
+            let mut ctx = ctx.as_gles();
+            let mut elements = Vec::new();
+            let offscreen = OffscreenGuard::new();
+            self.render_inner(
+                ctx.r(),
+                Point::new(0., 0.),
+                xray_pos,
+                focus_ring,
+                &mut |elem| elements.push(elem),
+            );
+            drop(offscreen);
+            match minimize.offscreen.render(ctx.renderer, scale, &elements) {
+                Ok((elem, _sync, data)) => {
+                    let progress = minimize.anim.value();
+                    let clamped = minimize.anim.clamped_value().clamp(0., 1.);
+                    let offset = elem.offset();
+                    let elem = elem
+                        .with_alpha(tile_alpha * (1. - clamped as f32))
+                        .with_offset(location + offset);
+                    let reduce = self.options.porcelain.reduce_motion;
+                    let (zoom, shift) = if reduce {
+                        (1., Point::new(0., 0.))
+                    } else {
+                        let size = self.animated_tile_size();
+                        let center = location + size.to_point().downscale(2.);
+                        let zoom = 1. - (1. - MINIMIZE_TO_SCALE) * progress;
+                        let shift = (location + minimize.target - center).upscale(progress);
+                        (zoom, shift)
+                    };
+                    let center = location + self.animated_tile_size().to_point().downscale(2.);
+                    let elem = RescaleRenderElement::from_element(
+                        elem,
+                        center.to_physical_precise_round(scale),
+                        zoom.max(0.),
+                    );
+                    let elem = RelocateRenderElement::from_element(
+                        elem,
+                        shift.to_physical_precise_round(scale),
+                        Relocate::Relative,
+                    );
+                    self.window().set_offscreen_data(Some(data));
+                    push(OpeningWindowRenderElement::Offscreen(elem).into());
+                    pushed = true;
+                }
+                Err(err) => {
+                    warn!("error rendering a minimizing window: {err:?}");
+                }
+            }
+        } else if let Some(open) = &self.open_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
             // Porcelain: glass blurs the wallpaper while rendered offscreen.

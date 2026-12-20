@@ -18,6 +18,8 @@ pub struct ScreenTransition {
     from_texture: [TextureBuffer<GlesTexture>; 3],
     /// Monotonic time when to start the crossfade.
     start_at: Duration,
+    /// Porcelain: how long the crossfade takes.
+    duration: Duration,
     /// Clock to drive animations.
     clock: Clock,
 }
@@ -26,17 +28,19 @@ impl ScreenTransition {
     pub fn new(
         from_texture: [TextureBuffer<GlesTexture>; 3],
         delay: Duration,
+        duration: Duration,
         clock: Clock,
     ) -> Self {
         Self {
             from_texture,
             start_at: clock.now_unadjusted() + delay,
+            duration,
             clock,
         }
     }
 
     pub fn is_done(&self) -> bool {
-        self.start_at + DURATION <= self.clock.now_unadjusted()
+        self.start_at + self.duration <= self.clock.now_unadjusted()
     }
 
     pub fn update_render_elements(&mut self, scale: Scale<f64>, transform: Transform) {
@@ -51,10 +55,10 @@ impl ScreenTransition {
         // Screen transition ignores animation slowdown.
         let now = self.clock.now_unadjusted();
 
-        let alpha = if self.start_at + DURATION <= now {
+        let alpha = if self.start_at + self.duration <= now {
             0.
         } else if self.start_at <= now {
-            1. - (now - self.start_at).as_secs_f32() / DURATION.as_secs_f32()
+            1. - (now - self.start_at).as_secs_f32() / self.duration.as_secs_f32()
         } else {
             1.
         };
