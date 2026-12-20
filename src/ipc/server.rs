@@ -419,6 +419,16 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
 
             Response::OutputConfigChanged(response)
         }
+        Request::SetPorcelain(porcelain) => {
+            ctx.event_loop.insert_idle(move |state| {
+                state.set_porcelain(niri_config::Porcelain {
+                    dark_mode: porcelain.dark_mode,
+                    reduce_transparency: porcelain.reduce_transparency,
+                    reduce_motion: porcelain.reduce_motion,
+                });
+            });
+            Response::Handled
+        }
         Request::FocusedOutput => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {

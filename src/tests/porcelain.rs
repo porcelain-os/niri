@@ -82,3 +82,37 @@ fn open_floating_false_rule_tiles() {
     let layout = only_window_layout(&mut f);
     assert_eq!(layout.pos_in_scrolling_layout, Some((1, 1)));
 }
+
+/// The appearance set through IPC stays when the config reloads, and wins over the config's.
+#[test]
+fn appearance_set_through_ipc_survives_config_reloads() {
+    let mut f = Fixture::with_porcelain_config(Config::default());
+    f.add_output(1, (1920, 1080));
+
+    let dark = niri_config::Porcelain {
+        dark_mode: true,
+        reduce_transparency: false,
+        reduce_motion: true,
+    };
+    f.niri_state().set_porcelain(dark);
+
+    // The config file has no `porcelain {}` section, or a different one.
+    let config = Config::parse_mem("porcelain { reduce-transparency; }").unwrap();
+    f.niri_state().reload_config(Ok(config));
+    assert_eq!(f.niri().config.borrow().porcelain, dark);
+
+    f.niri_state().reload_config(Ok(Config::default()));
+    assert_eq!(f.niri().config.borrow().porcelain, dark);
+}
+
+/// What Porcelain's settings daemon sends; settings it leaves out are off.
+#[test]
+fn set_porcelain_request_json() {
+    let json = r#"{"SetPorcelain":{"dark_mode":true}}"#;
+    let request: niri_ipc::Request = serde_json::from_str(json).unwrap();
+    let niri_ipc::Request::SetPorcelain(porcelain) = request else {
+        panic!("not SetPorcelain: {request:?}");
+    };
+    assert!(porcelain.dark_mode);
+    assert!(!porcelain.reduce_transparency && !porcelain.reduce_motion);
+}

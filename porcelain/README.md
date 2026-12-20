@@ -42,8 +42,11 @@ upstream.
   app itself. Apps' own minimize buttons work too, because we advertise the
   xdg-shell minimize capability.
 - Settings for what the compositor draws itself:
-  `porcelain { dark-mode; reduce-transparency; }`. Light mode with glass is the
-  default. Reduce transparency draws the deck's solid color with no blur.
+  `porcelain { dark-mode; reduce-transparency; reduce-motion; }`. Light mode
+  with glass is the default. Reduce transparency draws the deck's solid color
+  with no blur. The IPC request `SetPorcelain` sets them over the config's
+  section, through config reloads, until niri exits; Porcelain's settings
+  daemon sends it from the user's settings.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
   client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no

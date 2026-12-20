@@ -203,6 +203,10 @@ pub struct Niri {
 
     pub config_file_watcher: Option<Watcher>,
 
+    /// Porcelain: the appearance set through IPC (`Request::SetPorcelain`), over the config's
+    /// `porcelain {}` section.
+    pub porcelain_override: Option<niri_config::Porcelain>,
+
     pub event_loop: LoopHandle<'static, State>,
     pub scheduler: Scheduler<()>,
     pub stop_signal: LoopSignal,
@@ -1445,6 +1449,11 @@ impl State {
 
         self.niri.config_error_notification.hide();
 
+        // Porcelain: the appearance set through IPC wins over the config's.
+        if let Some(porcelain) = self.niri.porcelain_override {
+            config.porcelain = porcelain;
+        }
+
         // Porcelain: light and dark crossfade, and so does Reduce transparency.
         use niri_config::porcelain::theme;
         let old_porcelain = self.niri.config.borrow().porcelain;
@@ -1881,6 +1890,18 @@ impl State {
         };
 
         fun(config);
+    }
+
+    /// Porcelain: sets the appearance over the config's `porcelain {}` section, and reloads the
+    /// config to apply it (crossfading, as a config change does).
+    pub fn set_porcelain(&mut self, porcelain: niri_config::Porcelain) {
+        self.niri.porcelain_override = Some(porcelain);
+        if self.niri.config.borrow().porcelain == porcelain {
+            return;
+        }
+        if let Some(watcher) = &self.niri.config_file_watcher {
+            watcher.load_config(None);
+        }
     }
 
     pub fn apply_transient_output_config(&mut self, name: &str, action: niri_ipc::OutputAction) {
@@ -2520,6 +2541,7 @@ impl Niri {
             config,
             config_file_output_config,
             config_file_watcher: None,
+            porcelain_override: None,
 
             event_loop,
             scheduler,
