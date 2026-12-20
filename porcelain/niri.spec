@@ -99,7 +99,7 @@ install -Dpm0644 _niri -t %{buildroot}%{zsh_completions_dir}
 %systemd_user_postun niri.service
 
 %files
-%license LICENSE
+%license LICENSE porcelain/feather-LICENSE.txt
 %doc README.md
 %{_bindir}/niri
 %{_bindir}/niri-session
