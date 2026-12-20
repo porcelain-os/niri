@@ -1445,19 +1445,23 @@ impl State {
 
         self.niri.config_error_notification.hide();
 
-        // Porcelain: light and dark crossfade in 250 ms, Reduce transparency in 150 ms.
+        // Porcelain: light and dark crossfade, and so does Reduce transparency.
+        use niri_config::porcelain::theme;
         let old_porcelain = self.niri.config.borrow().porcelain;
         let crossfade_ms = if config.porcelain.dark_mode != old_porcelain.dark_mode {
-            Some(250)
+            Some(theme::motion::DARK_MODE_FADE_MS)
         } else if config.porcelain.reduce_transparency != old_porcelain.reduce_transparency {
-            Some(150)
+            Some(theme::motion::SOLID_FADE_MS)
         } else {
             None
         };
         if let Some(ms) = crossfade_ms {
             self.backend.with_primary_renderer(|renderer| {
-                self.niri
-                    .do_screen_crossfade(renderer, Some(0), Duration::from_millis(ms));
+                self.niri.do_screen_crossfade(
+                    renderer,
+                    Some(0),
+                    Duration::from_millis(u64::from(ms)),
+                );
             });
         }
 

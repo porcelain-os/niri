@@ -17,8 +17,8 @@ use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData, Offscreen
 use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
 
-/// Porcelain: a window opens growing from 94% (the deck's Motion · Windows slide).
-pub const OPEN_FROM_SCALE: f64 = 0.94;
+/// Porcelain: a window opens growing from a little smaller (the deck's Motion · Windows slide).
+pub const OPEN_FROM_SCALE: f64 = niri_config::porcelain::theme::motion::WINDOW_OPEN_FROM_SCALE;
 
 #[derive(Debug)]
 pub struct OpenAnimation {
