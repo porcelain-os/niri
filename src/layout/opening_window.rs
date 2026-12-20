@@ -17,9 +17,14 @@ use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData, Offscreen
 use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
 
+/// Porcelain: a window opens growing from 94% (the deck's Motion · Windows slide).
+pub const OPEN_FROM_SCALE: f64 = 0.94;
+
 #[derive(Debug)]
 pub struct OpenAnimation {
     anim: Animation,
+    /// Porcelain: the scale it grows from (1 with Reduce motion: a plain fade).
+    from_scale: f64,
     random_seed: f32,
     buffer: OffscreenBuffer,
 }
@@ -32,9 +37,10 @@ niri_render_elements! {
 }
 
 impl OpenAnimation {
-    pub fn new(anim: Animation) -> Self {
+    pub fn new(anim: Animation, from_scale: f64) -> Self {
         Self {
             anim,
+            from_scale,
             random_seed: fastrand::f32(),
             buffer: OffscreenBuffer::default(),
         }
@@ -128,7 +134,7 @@ impl OpenAnimation {
         let elem = RescaleRenderElement::from_element(
             elem,
             center.to_physical_precise_round(scale),
-            (progress / 2. + 0.5).max(0.),
+            (self.from_scale + (1. - self.from_scale) * progress).max(0.),
         );
 
         let elem = RelocateRenderElement::from_element(

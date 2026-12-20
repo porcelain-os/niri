@@ -1445,6 +1445,22 @@ impl State {
 
         self.niri.config_error_notification.hide();
 
+        // Porcelain: light and dark crossfade in 250 ms, Reduce transparency in 150 ms.
+        let old_porcelain = self.niri.config.borrow().porcelain;
+        let crossfade_ms = if config.porcelain.dark_mode != old_porcelain.dark_mode {
+            Some(250)
+        } else if config.porcelain.reduce_transparency != old_porcelain.reduce_transparency {
+            Some(150)
+        } else {
+            None
+        };
+        if let Some(ms) = crossfade_ms {
+            self.backend.with_primary_renderer(|renderer| {
+                self.niri
+                    .do_screen_crossfade(renderer, Some(0), Duration::from_millis(ms));
+            });
+        }
+
         // Find & orphan removed named workspaces.
         let mut removed_workspaces: Vec<String> = vec![];
         for ws in &self.niri.config.borrow().workspaces {
@@ -6287,6 +6303,16 @@ impl Niri {
     }
 
     pub fn do_screen_transition(&mut self, renderer: &mut GlesRenderer, delay_ms: Option<u16>) {
+        self.do_screen_crossfade(renderer, delay_ms, screen_transition::DURATION);
+    }
+
+    /// Porcelain: crossfades the screen from how it looks now, over `duration`.
+    pub fn do_screen_crossfade(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        delay_ms: Option<u16>,
+        duration: Duration,
+    ) {
         let _span = tracy_client::span!("Niri::do_screen_transition");
 
         self.update_render_elements(None);
@@ -6358,6 +6384,7 @@ impl Niri {
             state.screen_transition = Some(ScreenTransition::new(
                 from_texture,
                 delay,
+                duration,
                 self.clock.clone(),
             ));
         }

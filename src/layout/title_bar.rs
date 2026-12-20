@@ -79,6 +79,12 @@ const TITLE_GAP: f64 = 12.;
 /// How long the hover glow takes to fade in and out.
 const HOVER_FADE_IN_MS: u32 = 150;
 const HOVER_FADE_OUT_MS: u32 = 220;
+/// The title crossfades between its focused and unfocused colors.
+const FOCUS_FADE_MS: u32 = 150;
+
+/// The deck's "calm glide" curve, for every title bar fade.
+const GLIDE: niri_config::animations::Curve =
+    niri_config::animations::Curve::CubicBezier(0.22, 1., 0.36, 1.);
 
 /// Window controls, left to right.
 pub const BUTTONS: [TitleBarButton; 3] = [
@@ -233,6 +239,12 @@ pub struct TitleBar {
     clock: Clock,
     animations_off: bool,
     title: RefCell<TitleTexture>,
+    /// The title in the unfocused color, for the focus crossfade.
+    title_inactive: RefCell<TitleTexture>,
+    /// How focused the title looks, 0 to 1 (fading when focus changes).
+    active_alpha: HoverAlpha,
+    /// Whether focus has been set once (the first doesn't fade).
+    focus_known: bool,
     /// Icons at rest, in the secondary text color.
     icons: RefCell<IconTextures>,
     /// Icons while hovered, in the text color, and their glows.
@@ -277,6 +289,9 @@ impl TitleBar {
             clock,
             animations_off: false,
             title: RefCell::new(TitleTexture::default()),
+            title_inactive: RefCell::new(TitleTexture::default()),
+            active_alpha: HoverAlpha::Static(0.),
+            focus_known: false,
             icons: RefCell::new(IconTextures::default()),
             icons_hover: RefCell::new(IconTextures::default()),
             config: niri_config::Porcelain::default(),
@@ -296,11 +311,13 @@ impl TitleBar {
         self.animations_off = animations_off;
     }
 
-    /// Ends a finished hover fade.
+    /// Ends finished fades.
     pub fn advance_animations(&mut self) {
-        if let HoverAlpha::Animating(anim) = &self.hover_alpha {
-            if anim.is_done() {
-                self.hover_alpha = HoverAlpha::Static(anim.to());
+        for alpha in [&mut self.hover_alpha, &mut self.active_alpha] {
+            if let HoverAlpha::Animating(anim) = alpha {
+                if anim.is_done() {
+                    *alpha = HoverAlpha::Static(anim.to());
+                }
             }
         }
         if self.hover_alpha.value() == 0. && self.hover_alpha.target() == 0. {
@@ -310,6 +327,19 @@ impl TitleBar {
 
     pub fn are_animations_ongoing(&self) -> bool {
         matches!(self.hover_alpha, HoverAlpha::Animating(_))
+            || matches!(self.active_alpha, HoverAlpha::Animating(_))
+    }
+
+    /// A fade of `from` to `target` over `duration_ms`, on the glide curve.
+    fn fade(&self, from: f64, target: f64, duration_ms: u32) -> HoverAlpha {
+        let config = niri_config::Animation {
+            off: self.animations_off,
+            kind: niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
+                duration_ms,
+                curve: GLIDE,
+            }),
+        };
+        HoverAlpha::Animating(Animation::new(self.clock.clone(), from, target, 0., config))
     }
 
     /// Fades the glow to `target` (0 or 1), from wherever it is now.
@@ -322,16 +352,7 @@ impl TitleBar {
         } else {
             HOVER_FADE_OUT_MS
         };
-        let config = niri_config::Animation {
-            off: self.animations_off,
-            kind: niri_config::animations::Kind::Easing(niri_config::animations::EasingParams {
-                duration_ms,
-                curve: niri_config::animations::Curve::EaseOutCubic,
-            }),
-        };
-        let from = self.hover_alpha.value();
-        let anim = Animation::new(self.clock.clone(), from, target, 0., config);
-        self.hover_alpha = HoverAlpha::Animating(anim);
+        self.hover_alpha = self.fade(self.hover_alpha.value(), target, duration_ms);
     }
 
     /// Updates the background for the bar's current size, focus, corner radius and controls.
@@ -345,6 +366,15 @@ impl TitleBar {
     ) {
         self.width = width;
         self.is_active = is_active;
+
+        // Focus: the title crossfades between its focused and unfocused colors.
+        let active = if is_active { 1. } else { 0. };
+        if !self.focus_known {
+            self.focus_known = true;
+            self.active_alpha = HoverAlpha::Static(active);
+        } else if self.active_alpha.target() != active {
+            self.active_alpha = self.fade(self.active_alpha.value(), active, FOCUS_FADE_MS);
+        }
 
         // Hover: the glow fades in on the hovered control and out when the pointer leaves the
         // controls. Moving between controls moves the glow straight away.
@@ -410,11 +440,6 @@ impl TitleBar {
         push: &mut dyn FnMut(TitleBarRenderElement),
     ) {
         let palette = palette(self.config);
-        let color = if self.is_active {
-            palette.text
-        } else {
-            palette.secondary_text
-        };
 
         let has_shader = BorderRenderElement::has_shader(ctx.renderer);
         let renderer = ctx.as_gles().renderer;
@@ -474,14 +499,25 @@ impl TitleBar {
 
         // Centered title.
         if let Some(title) = title {
+            // Focused over unfocused: the focused color fades in on top.
             let max_width = max_title_width(self.width);
-            let mut cache = self.title.borrow_mut();
-            if let Some(texture) = cache.get(renderer, title, scale, color, max_width) {
-                let size = texture.logical_size();
-                let loc =
-                    (Size::from((self.width, HEIGHT)).to_point() - size.to_point()).downscale(2.);
-                let loc = round_point(location + loc, scale);
-                push_texture(texture, loc, 1., push);
+            let active = self.active_alpha.value() as f32;
+            let mut layers = Vec::new();
+            if active > 0. {
+                layers.push((&self.title, palette.text, active));
+            }
+            if active < 1. {
+                layers.push((&self.title_inactive, palette.secondary_text, 1.));
+            }
+            for (cache, color, alpha) in layers {
+                let mut cache = cache.borrow_mut();
+                if let Some(texture) = cache.get(renderer, title, scale, color, max_width) {
+                    let size = texture.logical_size();
+                    let loc = (Size::from((self.width, HEIGHT)).to_point() - size.to_point())
+                        .downscale(2.);
+                    let loc = round_point(location + loc, scale);
+                    push_texture(texture, loc, alpha, push);
+                }
             }
         }
 

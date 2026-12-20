@@ -4,6 +4,7 @@
 //! porcelain {
 //!     dark-mode
 //!     reduce-transparency
+//!     reduce-motion
 //! }
 //! ```
 
@@ -19,6 +20,8 @@ pub struct Porcelain {
     pub dark_mode: bool,
     /// Draw glass as a solid color, without blur or translucency.
     pub reduce_transparency: bool,
+    /// Replace scaling, sliding and settling with plain 120 ms fades.
+    pub reduce_motion: bool,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +30,43 @@ pub struct PorcelainPart {
     pub dark_mode: Option<Flag>,
     #[knuffel(child)]
     pub reduce_transparency: Option<Flag>,
+    #[knuffel(child)]
+    pub reduce_motion: Option<Flag>,
 }
 
 impl MergeWith<PorcelainPart> for Porcelain {
     fn merge_with(&mut self, part: &PorcelainPart) {
-        merge!((self, part), dark_mode, reduce_transparency);
+        merge!((self, part), dark_mode, reduce_transparency, reduce_motion);
+    }
+}
+
+/// Porcelain: Reduce motion's fade, which replaces scales, slides and settles.
+pub const REDUCED_MOTION_MS: u32 = 120;
+
+impl Porcelain {
+    /// The animations to use: with Reduce motion, every window animation is a plain 120 ms
+    /// fade, and workspace switches and the overview crossfade the whole screen instead of
+    /// sliding or zooming.
+    pub fn animations(&self, animations: &crate::Animations) -> crate::Animations {
+        use crate::animations::{Curve, EasingParams, Kind};
+
+        let mut animations = animations.clone();
+        if !self.reduce_motion {
+            return animations;
+        }
+        let fade = Kind::Easing(EasingParams {
+            duration_ms: REDUCED_MOTION_MS,
+            curve: Curve::Linear,
+        });
+        animations.window_open.anim.kind = fade;
+        animations.window_open.custom_shader = None;
+        animations.window_close.anim.kind = fade;
+        animations.window_close.custom_shader = None;
+        animations.window_movement.0.off = true;
+        animations.window_resize.anim.off = true;
+        animations.horizontal_view_movement.0.off = true;
+        animations.workspace_switch.0.off = true;
+        animations.overview_open_close.0.off = true;
+        animations
     }
 }

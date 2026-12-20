@@ -1,17 +1,28 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use niri_config::animations::{Curve, EasingParams, Kind as AnimKind};
 use niri_config::utils::MergeWith as _;
 use niri_config::{Config, LayerRule};
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+use smithay::backend::renderer::element::utils::{
+    Relocate, RelocateRenderElement, RescaleRenderElement,
+};
 use smithay::backend::renderer::element::Kind;
+use smithay::backend::renderer::gles::GlesRenderer;
 use smithay::desktop::{LayerSurface, PopupKind, PopupManager};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner::Gravity;
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 use smithay::wayland::compositor::{remove_pre_commit_hook, HookId};
 use smithay::wayland::shell::wlr_layer::{ExclusiveZone, Layer};
 
 use super::ResolvedLayerRules;
-use crate::animation::Clock;
+use crate::animation::{Animation, Clock};
 use crate::layout::shadow::Shadow;
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::BackgroundEffectElement;
+use crate::render_helpers::background_effect::{BackgroundEffectElement, OffscreenGuard};
+use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
@@ -53,6 +64,48 @@ pub struct MappedLayer {
 
     /// Clock for driving animations.
     clock: Clock,
+
+    /// Porcelain: menus (popups) fading and growing in, and fading out after they close.
+    popup_motion: RefCell<PopupMotion>,
+
+    /// Porcelain: Reduce motion, from the `porcelain {}` settings.
+    reduce_motion: bool,
+
+    /// Whether animations are off.
+    animations_off: bool,
+}
+
+/// Porcelain: menus open in 140 ms, fading in and growing from 96% out of the corner they hang
+/// from; they close in 100 ms, fading out (the deck's Motion · Shell slide).
+const POPUP_OPEN_MS: u32 = 140;
+const POPUP_CLOSE_MS: u32 = 100;
+const POPUP_FROM_SCALE: f64 = 0.96;
+
+#[derive(Debug, Default)]
+struct PopupMotion {
+    /// Popups drawn so far, by surface.
+    shown: HashMap<WlSurface, ShownPopup>,
+    /// Snapshots of closed popups, fading out.
+    closing: Vec<ClosingPopup>,
+}
+
+#[derive(Debug)]
+struct ShownPopup {
+    /// Fading and growing in; `None` once open.
+    open: Option<Animation>,
+    buffer: OffscreenBuffer,
+    /// Where it was last drawn, relative to the layer surface, to snapshot it when it closes.
+    offset: Point<i32, Logical>,
+    xray_pos: XrayPos,
+}
+
+#[derive(Debug)]
+struct ClosingPopup {
+    anim: Animation,
+    /// Keeps the snapshot's texture.
+    _buffer: OffscreenBuffer,
+    /// The snapshot, relative to the layer surface.
+    elem: OffscreenRenderElement,
 }
 
 niri_render_elements! {
@@ -61,6 +114,7 @@ niri_render_elements! {
         SolidColor = SolidColorRenderElement,
         Shadow = ShadowRenderElement,
         BackgroundEffect = BackgroundEffectElement,
+        Animated = RelocateRenderElement<RescaleRenderElement<OffscreenRenderElement>>,
     }
 }
 
@@ -90,6 +144,9 @@ impl MappedLayer {
             shadow: Shadow::new(shadow_config),
             blur_config: config.blur,
             clock,
+            popup_motion: RefCell::new(PopupMotion::default()),
+            reduce_motion: config.porcelain.reduce_motion,
+            animations_off: config.animations.off,
         }
     }
 
@@ -101,6 +158,8 @@ impl MappedLayer {
         self.shadow.update_config(shadow_config);
 
         self.blur_config = config.blur;
+        self.reduce_motion = config.porcelain.reduce_motion;
+        self.animations_off = config.animations.off;
     }
 
     pub fn update_shaders(&mut self) {
@@ -127,7 +186,158 @@ impl MappedLayer {
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
+        let motion = self.popup_motion.borrow();
         self.rules.baba_is_float
+            || !motion.closing.is_empty()
+            || motion.shown.values().any(|p| p.open.is_some())
+    }
+
+    /// Porcelain: a popup animation: the deck's glide curve, or a plain 120 ms fade with Reduce
+    /// motion.
+    fn popup_animation(&self, duration_ms: u32) -> Animation {
+        let kind = if self.reduce_motion {
+            AnimKind::Easing(EasingParams {
+                duration_ms: niri_config::porcelain::REDUCED_MOTION_MS,
+                curve: Curve::Linear,
+            })
+        } else {
+            AnimKind::Easing(EasingParams {
+                duration_ms,
+                curve: Curve::CubicBezier(0.22, 1., 0.36, 1.),
+            })
+        };
+        let config = niri_config::Animation {
+            off: self.animations_off,
+            kind,
+        };
+        Animation::new(self.clock.clone(), 0., 1., 0., config)
+    }
+
+    /// Porcelain: whether this layer surface has drawn this popup.
+    pub fn has_popup(&self, surface: &WlSurface) -> bool {
+        self.popup_motion.borrow().shown.contains_key(surface)
+    }
+
+    /// Porcelain: a popup closed (its surface still holds its last frame). Snapshots it to fade
+    /// out.
+    pub fn popup_closed(&self, mut ctx: RenderCtx<GlesRenderer>, popup: &PopupKind) {
+        let Some(shown) = self
+            .popup_motion
+            .borrow_mut()
+            .shown
+            .remove(popup.wl_surface())
+        else {
+            return;
+        };
+        let buffer = OffscreenBuffer::default();
+        let mut elements = Vec::new();
+        {
+            let _offscreen = OffscreenGuard::new();
+            self.push_popup(
+                ctx.r(),
+                None,
+                popup,
+                Point::default(),
+                shown.offset,
+                shown.xray_pos,
+                &mut |elem| elements.push(elem),
+            );
+        }
+        if elements.is_empty() {
+            return;
+        }
+        match buffer.render(ctx.renderer, Scale::from(self.scale), &elements) {
+            Ok((elem, _, _)) => self.popup_motion.borrow_mut().closing.push(ClosingPopup {
+                anim: self.popup_animation(POPUP_CLOSE_MS),
+                _buffer: buffer,
+                elem,
+            }),
+            Err(err) => warn!("error snapshotting a closing popup: {err:?}"),
+        }
+    }
+
+    /// Pushes a popup's surfaces and background effect, with the layer surface at `location`
+    /// and the popup's geometry at `offset` from it.
+    #[allow(clippy::too_many_arguments)]
+    fn push_popup<R: NiriRenderer>(
+        &self,
+        mut ctx: RenderCtx<R>,
+        ns: Option<usize>,
+        popup: &PopupKind,
+        location: Point<f64, Logical>,
+        offset: Point<i32, Logical>,
+        xray_pos: XrayPos,
+        push: &mut dyn FnMut(LayerSurfaceRenderElement<R>),
+    ) {
+        let scale = Scale::from(self.scale);
+        let alpha = self.rules.opacity.unwrap_or(1.).clamp(0., 1.);
+        let popup_rules = match popup {
+            PopupKind::Xdg(_) => self.rules.popups,
+            // IME popups aren't affected by rules for regular popups.
+            PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),
+        };
+        let alpha = alpha * popup_rules.opacity.unwrap_or(1.).clamp(0., 1.);
+
+        let surface = popup.wl_surface();
+        let popup_geo = popup.geometry();
+        let surface_loc = location + (offset - popup_geo.loc).to_f64();
+
+        push_elements_from_surface_tree(
+            ctx.renderer,
+            surface,
+            surface_loc.to_physical_precise_round(scale),
+            scale,
+            alpha,
+            Kind::ScanoutCandidate,
+            &mut |elem| push(elem.into()),
+        );
+
+        let geometry = Rectangle::new(location + offset.to_f64(), popup_geo.size.to_f64());
+        let surface_off = popup_geo.loc.upscale(-1).to_f64();
+        let surface_anim_scale = Scale::from(1.);
+        let mut effect = popup_rules.background_effect;
+        // Default xray to false for pop-ups since they're always on top of something.
+        if effect.xray.is_none() {
+            effect.xray = Some(false);
+        }
+        let xray_pos = xray_pos.offset(offset.to_f64());
+        background_effect::render_for_tile(
+            ctx.as_gles(),
+            ns,
+            geometry,
+            self.scale,
+            false,
+            surface,
+            surface_off,
+            surface_anim_scale,
+            self.blur_config,
+            popup_rules.geometry_corner_radius.unwrap_or_default(),
+            effect,
+            false,
+            xray_pos,
+            &mut |elem| push(elem.into()),
+        );
+    }
+
+    /// The point a popup grows from: the corner it hangs from (a menu under the bar's icon
+    /// grows out of its top right corner), relative to the layer surface.
+    fn popup_origin(popup: &PopupKind, offset: Point<i32, Logical>) -> Point<f64, Logical> {
+        let size = popup.geometry().size.to_f64();
+        let gravity = match popup {
+            PopupKind::Xdg(popup) => popup.with_pending_state(|state| state.positioner.gravity),
+            PopupKind::InputMethod(_) => Gravity::None,
+        };
+        let x = match gravity {
+            Gravity::Left | Gravity::TopLeft | Gravity::BottomLeft => size.w,
+            Gravity::Right | Gravity::TopRight | Gravity::BottomRight => 0.,
+            _ => size.w / 2.,
+        };
+        let y = match gravity {
+            Gravity::Bottom | Gravity::BottomLeft | Gravity::BottomRight => 0.,
+            Gravity::Top | Gravity::TopLeft | Gravity::TopRight => size.h,
+            _ => size.h / 2.,
+        };
+        offset.to_f64() + Point::from((x, y))
     }
 
     pub fn surface(&self) -> &LayerSurface {
@@ -268,60 +478,96 @@ impl MappedLayer {
         }
 
         let scale = Scale::from(self.scale);
-        let alpha = self.rules.opacity.unwrap_or(1.).clamp(0., 1.);
 
         let bob_offset = self.bob_offset();
         let location = location + bob_offset;
         let xray_pos = xray_pos.offset(bob_offset);
 
+        // Porcelain: popups fade and grow in, and fade out after they close.
+        let mut motion = self.popup_motion.borrow_mut();
+        let mut present = Vec::new();
         let surface = self.surface.wl_surface();
         for (popup, offset) in PopupManager::popups_for_surface(surface) {
-            let popup_rules = match popup {
-                PopupKind::Xdg(_) => self.rules.popups,
-                // IME popups aren't affected by rules for regular popups.
-                PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),
-            };
-            let alpha = alpha * popup_rules.opacity.unwrap_or(1.).clamp(0., 1.);
-
-            let surface = popup.wl_surface();
-            let popup_geo = popup.geometry();
-            let surface_loc = location + (offset - popup_geo.loc).to_f64();
-
-            push_elements_from_surface_tree(
-                ctx.renderer,
-                surface,
-                surface_loc.to_physical_precise_round(scale),
-                scale,
-                alpha,
-                Kind::ScanoutCandidate,
-                &mut |elem| push(elem.into()),
-            );
-
-            let geometry = Rectangle::new(location + offset.to_f64(), popup_geo.size.to_f64());
-            let surface_off = popup_geo.loc.upscale(-1).to_f64();
-            let surface_anim_scale = Scale::from(1.);
-            let mut effect = popup_rules.background_effect;
-            // Default xray to false for pop-ups since they're always on top of something.
-            if effect.xray.is_none() {
-                effect.xray = Some(false);
-            }
-            let xray_pos = xray_pos.offset(offset.to_f64());
-            background_effect::render_for_tile(
-                ctx.as_gles(),
-                ns,
-                geometry,
-                self.scale,
-                false,
-                surface,
-                surface_off,
-                surface_anim_scale,
-                self.blur_config,
-                popup_rules.geometry_corner_radius.unwrap_or_default(),
-                effect,
-                false,
+            let key = popup.wl_surface().clone();
+            present.push(key.clone());
+            let shown = motion.shown.entry(key).or_insert_with(|| ShownPopup {
+                open: matches!(popup, PopupKind::Xdg(_))
+                    .then(|| self.popup_animation(POPUP_OPEN_MS)),
+                buffer: OffscreenBuffer::default(),
+                offset,
                 xray_pos,
-                &mut |elem| push(elem.into()),
+            });
+            shown.offset = offset;
+            shown.xray_pos = xray_pos;
+            if shown.open.as_ref().is_some_and(|anim| anim.is_done()) {
+                shown.open = None;
+            }
+
+            let Some(anim) = &shown.open else {
+                self.push_popup(ctx.r(), ns, &popup, location, offset, xray_pos, push);
+                continue;
+            };
+
+            // Drawn offscreen, then faded and grown from the corner it hangs from.
+            let mut gles = ctx.as_gles();
+            let mut elements = Vec::new();
+            {
+                let _offscreen = OffscreenGuard::new();
+                self.push_popup(
+                    gles.r(),
+                    ns,
+                    &popup,
+                    Point::default(),
+                    offset,
+                    xray_pos,
+                    &mut |elem| elements.push(elem),
+                );
+            }
+            match shown.buffer.render(gles.renderer, scale, &elements) {
+                Ok((elem, _, _)) => {
+                    let from = if self.reduce_motion {
+                        1.
+                    } else {
+                        POPUP_FROM_SCALE
+                    };
+                    let progress = anim.value();
+                    let elem = elem.with_alpha(anim.clamped_value().clamp(0., 1.) as f32);
+                    let origin = Self::popup_origin(&popup, offset);
+                    let elem = RescaleRenderElement::from_element(
+                        elem,
+                        origin.to_physical_precise_round(scale),
+                        (from + (1. - from) * progress).max(0.),
+                    );
+                    let elem = RelocateRenderElement::from_element(
+                        elem,
+                        location.to_physical_precise_round(scale),
+                        Relocate::Relative,
+                    );
+                    push(LayerSurfaceRenderElement::Animated(elem));
+                }
+                Err(err) => {
+                    warn!("error rendering an opening popup: {err:?}");
+                    self.push_popup(ctx.r(), ns, &popup, location, offset, xray_pos, push);
+                }
+            }
+        }
+        motion.shown.retain(|key, _| present.contains(key));
+
+        // Closed popups fade out.
+        motion.closing.retain(|closing| !closing.anim.is_done());
+        for closing in &motion.closing {
+            let alpha = 1. - closing.anim.clamped_value().clamp(0., 1.) as f32;
+            let elem = RescaleRenderElement::from_element(
+                closing.elem.clone().with_alpha(alpha),
+                Point::default(),
+                1.,
             );
+            let elem = RelocateRenderElement::from_element(
+                elem,
+                location.to_physical_precise_round(scale),
+                Relocate::Relative,
+            );
+            push(LayerSurfaceRenderElement::Animated(elem));
         }
     }
 }

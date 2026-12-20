@@ -675,7 +675,8 @@ impl Options {
     fn from_config(config: &Config) -> Self {
         Self {
             layout: config.layout.clone(),
-            animations: config.animations.clone(),
+            // Porcelain: Reduce motion turns window animations into fades.
+            animations: config.porcelain.animations(&config.animations),
             gestures: config.gestures,
             overview: config.overview,
             blur: config.blur,

@@ -43,6 +43,7 @@ use crate::input::touch_resize_grab::TouchResizeGrab;
 use crate::input::{PointerOrTouchStartData, DOUBLE_CLICK_TIME};
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, PopupGrabState, State};
+use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::utils::transaction::Transaction;
 use crate::utils::{
     get_monotonic_time, output_matches_name, send_scale_transform, update_tiled_state, ResizeEdge,
@@ -907,8 +908,46 @@ impl XdgShellHandler for State {
     }
 
     fn popup_destroyed(&mut self, surface: PopupSurface) {
-        if let Some(output) = self.output_for_popup(&PopupKind::Xdg(surface)) {
-            self.niri.queue_redraw(&output.clone());
+        let popup = PopupKind::Xdg(surface);
+        let output = self.output_for_popup(&popup).cloned();
+
+        // Porcelain: a layer surface's closing menu fades out from a snapshot of its last frame,
+        // glass included (drawn over the xray backdrop, like a closing window).
+        if let Some(output) = &output {
+            if self
+                .niri
+                .mapped_layer_surfaces
+                .values()
+                .any(|mapped| mapped.has_popup(popup.wl_surface()))
+            {
+                self.niri.update_xray_render_elements(Some(output));
+                self.backend.with_primary_renderer(|renderer| {
+                    let mut ctx = RenderCtx {
+                        target: RenderTarget::Output,
+                        renderer,
+                        xray: None,
+                    };
+                    self.niri.fill_xray_elements(ctx.r(), output);
+                    let state = self.niri.output_state.get(output).unwrap();
+                    let ctx = RenderCtx {
+                        xray: Some(&state.xray),
+                        ..ctx
+                    };
+                    let mapped = self
+                        .niri
+                        .mapped_layer_surfaces
+                        .values()
+                        .find(|mapped| mapped.has_popup(popup.wl_surface()));
+                    if let Some(mapped) = mapped {
+                        mapped.popup_closed(ctx, &popup);
+                    }
+                    self.niri.clear_xray_elements(output);
+                });
+            }
+        }
+
+        if let Some(output) = output {
+            self.niri.queue_redraw(&output);
         }
     }
 
