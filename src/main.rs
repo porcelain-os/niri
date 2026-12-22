@@ -156,6 +156,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let config_includes = config_load_result.includes;
 
+    // Porcelain: start in the user's appearance, so login never flashes the other mode.
+    let saved_porcelain = niri::porcelain::saved_appearance();
+    if let Some(porcelain) = saved_porcelain {
+        config.porcelain = porcelain;
+    }
+    config.layout.background_color = config
+        .porcelain
+        .background_color(config.layout.background_color);
+
     let spawn_at_startup = mem::take(&mut config.spawn_at_startup);
     let spawn_sh_at_startup = mem::take(&mut config.spawn_sh_at_startup);
     *CHILD_ENV.write().unwrap() = mem::take(&mut config.environment);
@@ -184,6 +193,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cli.session,
     )
     .unwrap();
+    // Porcelain: config reloads keep it, as if it came through IPC.
+    state.niri.porcelain_override = saved_porcelain;
 
     // Set WAYLAND_DISPLAY for children.
     let socket_name = state.niri.socket_name.as_deref().unwrap();

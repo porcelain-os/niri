@@ -46,7 +46,9 @@ upstream.
   with glass is the default. Reduce transparency draws the deck's solid color
   with no blur. The IPC request `SetPorcelain` sets them over the config's
   section, through config reloads, until niri exits; Porcelain's settings
-  daemon sends it from the user's settings.
+  daemon sends it from the user's settings. At startup niri reads them from the
+  settings file itself (`src/porcelain.rs`), and the desktop's base color
+  follows dark mode, so login never flashes the other mode.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
   client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no

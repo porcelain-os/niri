@@ -1,0 +1,63 @@
+//! Porcelain: the user's saved appearance.
+
+use std::path::Path;
+use std::{env, fs, io};
+
+/// The appearance in `~/.config/porcelain/settings.json`, which Porcelain's settings daemon sends
+/// through IPC (`Request::SetPorcelain`) once it runs. Read here so the first frame already has
+/// it. `None` if there is no file, or it can't be read.
+pub fn saved_appearance() -> Option<niri_config::Porcelain> {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(Into::into)
+        .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".config")))?;
+    let path = config.join("porcelain/settings.json");
+    match fs::read_to_string(&path) {
+        Ok(text) => match parse(&text) {
+            Ok(porcelain) => Some(porcelain),
+            Err(err) => {
+                warn!("error parsing {path:?}: {err:?}");
+                None
+            }
+        },
+        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+        Err(err) => {
+            warn!("error reading {path:?}: {err:?}");
+            None
+        }
+    }
+}
+
+fn parse(text: &str) -> serde_json::Result<niri_config::Porcelain> {
+    /// The part of the file niri needs.
+    #[derive(serde::Deserialize)]
+    struct Settings {
+        #[serde(default)]
+        appearance: niri_ipc::Porcelain,
+    }
+    let niri_ipc::Porcelain {
+        dark_mode,
+        reduce_transparency,
+        reduce_motion,
+    } = serde_json::from_str::<Settings>(text)?.appearance;
+    Ok(niri_config::Porcelain {
+        dark_mode,
+        reduce_transparency,
+        reduce_motion,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_appearance_from_the_settings_file() {
+        let text = r#"{ "_about": "x", "appearance": { "dark_mode": true }, "displays": {} }"#;
+        let porcelain = parse(text).unwrap();
+        assert!(porcelain.dark_mode);
+        assert!(!porcelain.reduce_transparency && !porcelain.reduce_motion);
+        assert_eq!(parse("{}").unwrap(), niri_config::Porcelain::default());
+        assert!(parse("{ \"appearance\"").is_err());
+    }
+}
