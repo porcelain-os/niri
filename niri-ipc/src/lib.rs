@@ -119,6 +119,11 @@ pub enum Request {
     OverviewState,
     /// Request information about screencasts.
     Casts,
+    /// Porcelain: set the appearance (dark mode, Reduce transparency, Reduce motion).
+    ///
+    /// It applies over the config's `porcelain {}` section until niri exits, and stays through
+    /// config reloads. Porcelain's settings daemon sends it from the user's settings.
+    SetPorcelain(Porcelain),
 }
 
 /// Reply from niri to client.
@@ -165,6 +170,19 @@ pub enum Response {
     OverviewState(Overview),
     /// Information about screencasts.
     Casts(Vec<Cast>),
+}
+
+/// Porcelain: the appearance settings.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct Porcelain {
+    /// Dark mode instead of the default light mode.
+    pub dark_mode: bool,
+    /// Draw glass as a solid color, without blur or translucency.
+    pub reduce_transparency: bool,
+    /// Replace scaling, sliding and settling with plain fades.
+    pub reduce_motion: bool,
 }
 
 /// Overview information.
