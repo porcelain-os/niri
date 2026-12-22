@@ -105,6 +105,36 @@ fn appearance_set_through_ipc_survives_config_reloads() {
     assert_eq!(f.niri().config.borrow().porcelain, dark);
 }
 
+/// The desktop's base color, seen before the wallpaper loads, follows dark mode; one the user set
+/// stays.
+#[test]
+fn base_color_follows_dark_mode() {
+    use niri_config::porcelain::{color, theme};
+
+    let mut f = Fixture::with_porcelain_config(Config::default());
+    f.add_output(1, (1920, 1080));
+    let reload = |f: &mut Fixture, background: &str| {
+        let text = format!("layout {{ background-color \"{background}\"; }}");
+        let config = Config::parse_mem(&text).unwrap();
+        f.niri_state().reload_config(Ok(config));
+        f.niri().config.borrow().layout.background_color
+    };
+    let light = color(theme::LIGHT.desktop_bottom);
+    let dark = color(theme::DARK.desktop_bottom);
+    let own = "#EEF2F8";
+
+    assert_eq!(reload(&mut f, own), light);
+    f.niri_state().set_porcelain(niri_config::Porcelain {
+        dark_mode: true,
+        ..Default::default()
+    });
+    assert_eq!(reload(&mut f, own), dark);
+    let users = reload(&mut f, "#123456");
+    assert!(users != light && users != dark);
+    f.niri_state().set_porcelain(Default::default());
+    assert_eq!(reload(&mut f, own), light);
+}
+
 /// What Porcelain's settings daemon sends; settings it leaves out are off.
 #[test]
 fn set_porcelain_request_json() {

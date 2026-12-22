@@ -1453,6 +1453,9 @@ impl State {
         if let Some(porcelain) = self.niri.porcelain_override {
             config.porcelain = porcelain;
         }
+        config.layout.background_color = config
+            .porcelain
+            .background_color(config.layout.background_color);
 
         // Porcelain: light and dark crossfade, and so does Reduce transparency.
         use niri_config::porcelain::theme;

@@ -61,6 +61,17 @@ pub const fn color(color: theme::Color) -> Color {
 }
 
 impl Porcelain {
+    /// The desktop's base color to use, from the config's: it follows dark mode if it's
+    /// Porcelain's own. It shows before the wallpaper does, so the wrong one would flash at login.
+    pub fn background_color(&self, configured: Color) -> Color {
+        let light = color(theme::LIGHT.desktop_bottom);
+        if self.dark_mode && configured == light {
+            color(theme::DARK.desktop_bottom)
+        } else {
+            configured
+        }
+    }
+
     /// The animations to use: with Reduce motion, every window animation is a plain 120 ms
     /// fade, and workspace switches and the overview crossfade the whole screen instead of
     /// sliding or zooming.
