@@ -335,6 +335,11 @@ pub struct Niri {
     pub title_bar_pressed: Option<(Window, crate::layout::title_bar::TitleBarButton)>,
     /// Porcelain: the window whose invisible resize band the pointer is on, and its edges.
     pub resize_band_hover: Option<(Window, crate::utils::ResizeEdge)>,
+    /// Porcelain: the cursor the surface under the pointer last asked for.
+    ///
+    /// The resize band shows its own cursor over part of a window's surface, and the surface
+    /// doesn't ask again when the pointer comes back off the band, so this restores it.
+    pub surface_cursor_image: CursorImageStatus,
     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
     pub bind_repeat_timer: Option<RegistrationToken>,
     pub keyboard_focus: KeyboardFocus,
@@ -2614,6 +2619,7 @@ impl Niri {
             title_bar_hover: None,
             title_bar_pressed: None,
             resize_band_hover: None,
+            surface_cursor_image: CursorImageStatus::default_named(),
             bind_cooldown_timers: HashMap::new(),
             bind_repeat_timer: Option::default(),
             presentation_state,

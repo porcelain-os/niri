@@ -53,6 +53,9 @@ pub struct FloatingSpace<W: LayoutElement> {
     /// Windows in the closing animation.
     closing_windows: Vec<ClosingWindow>,
 
+    /// Porcelain: the same, for windows that were behind the maximized window.
+    closing_windows_behind: Vec<ClosingWindow>,
+
     /// View size for this space.
     view_size: Size<f64, Logical>,
 
@@ -90,13 +93,25 @@ struct Data {
     /// Cached actual size of the tile.
     size: Size<f64, Logical>,
 
-    /// Working area used for conversions.
+    /// Working area used for clamping.
     working_area: Rectangle<f64, Logical>,
+
+    /// Area that `pos` is relative to: the working area, or with Porcelain the whole output, so
+    /// windows stay put when the top bar and the dock give up or take back their space.
+    pos_area: Rectangle<f64, Logical>,
+
+    /// Porcelain: how much of the top of the tile must stay reachable (its title bar).
+    reach: f64,
+
+    /// Porcelain: whether the maximized window covers this one (see
+    /// [`FloatingSpace::put_behind`]). The tiles in front always come first.
+    behind: bool,
 }
 
 impl Data {
     pub fn new<W: LayoutElement>(
         working_area: Rectangle<f64, Logical>,
+        pos_area: Rectangle<f64, Logical>,
         tile: &Tile<W>,
         logical_pos: Point<f64, Logical>,
     ) -> Self {
@@ -105,6 +120,9 @@ impl Data {
             logical_pos: Point::default(),
             size: Size::default(),
             working_area,
+            pos_area,
+            reach: 0.,
+            behind: false,
         };
         rv.update(tile);
         rv.set_logical_pos(logical_pos);
@@ -133,8 +151,15 @@ impl Data {
         pos
     }
 
+    /// Porcelain: the highest and the lowest the tile can be with its title bar in reach.
+    fn reachable_ys(&self) -> (f64, f64) {
+        let top = self.working_area.loc.y;
+        let reach = f64::min(self.reach, self.size.h);
+        (top, top + f64::max(self.working_area.size.h - reach, 0.))
+    }
+
     fn recompute_logical_pos(&mut self) {
-        let mut logical_pos = Self::scale_by_working_area(self.working_area, self.pos);
+        let mut logical_pos = Self::scale_by_working_area(self.pos_area, self.pos);
 
         // Make sure the window doesn't go too much off-screen. Numbers taken from Mutter.
         let min_on_screen_hor = f64::clamp(self.size.w / 4., 10., 75.);
@@ -144,41 +169,57 @@ impl Data {
 
         logical_pos -= self.working_area.loc;
         logical_pos.x = f64::max(logical_pos.x, -max_off_screen_hor);
-        logical_pos.y = f64::max(logical_pos.y, -max_off_screen_ver);
         logical_pos.x = f64::min(
             logical_pos.x,
             self.working_area.size.w - self.size.w + max_off_screen_hor,
         );
-        logical_pos.y = f64::min(
-            logical_pos.y,
-            self.working_area.size.h - self.size.h + max_off_screen_ver,
-        );
+        if self.reach > 0. {
+            // Porcelain: like macOS, the title bar always stays where the mouse can reach it:
+            // never above the working area (behind the top bar), and never so low that it goes
+            // behind the dock. The top wins, so a window taller than the screen hangs from it.
+            let (min_y, max_y) = self.reachable_ys();
+            logical_pos.y = f64::min(logical_pos.y, max_y - self.working_area.loc.y);
+            logical_pos.y = f64::max(logical_pos.y, min_y - self.working_area.loc.y);
+        } else {
+            logical_pos.y = f64::max(logical_pos.y, -max_off_screen_ver);
+            logical_pos.y = f64::min(
+                logical_pos.y,
+                self.working_area.size.h - self.size.h + max_off_screen_ver,
+            );
+        }
         logical_pos += self.working_area.loc;
 
         self.logical_pos = logical_pos;
     }
 
-    pub fn update_config(&mut self, working_area: Rectangle<f64, Logical>) {
-        if self.working_area == working_area {
+    pub fn update_config(
+        &mut self,
+        working_area: Rectangle<f64, Logical>,
+        pos_area: Rectangle<f64, Logical>,
+    ) {
+        if self.working_area == working_area && self.pos_area == pos_area {
             return;
         }
 
         self.working_area = working_area;
+        self.pos_area = pos_area;
         self.recompute_logical_pos();
     }
 
     pub fn update<W: LayoutElement>(&mut self, tile: &Tile<W>) {
         let size = tile.tile_size();
-        if self.size == size {
+        let reach = tile.floating_reach();
+        if self.size == size && self.reach == reach {
             return;
         }
 
         self.size = size;
+        self.reach = reach;
         self.recompute_logical_pos();
     }
 
     pub fn set_logical_pos(&mut self, logical_pos: Point<f64, Logical>) {
-        self.pos = Self::logical_to_size_frac_in_working_area(self.working_area, logical_pos);
+        self.pos = Self::logical_to_size_frac_in_working_area(self.pos_area, logical_pos);
 
         // This will clamp the logical position to the current working area.
         self.recompute_logical_pos();
@@ -213,6 +254,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
             active_window_id: None,
             interactive_resize: None,
             closing_windows: Vec::new(),
+            closing_windows_behind: Vec::new(),
             view_size,
             working_area,
             scale,
@@ -228,10 +270,11 @@ impl<W: LayoutElement> FloatingSpace<W> {
         scale: f64,
         options: Rc<Options>,
     ) {
+        let pos_area = pos_area(&options, view_size, working_area);
         for (tile, data) in zip(&mut self.tiles, &mut self.data) {
             tile.update_config(view_size, scale, options.clone());
             data.update(tile);
-            data.update_config(working_area);
+            data.update_config(working_area, pos_area);
         }
 
         self.view_size = view_size;
@@ -251,18 +294,24 @@ impl<W: LayoutElement> FloatingSpace<W> {
             tile.advance_animations();
         }
 
-        self.closing_windows.retain_mut(|closing| {
-            closing.advance_animations();
-            closing.are_animations_ongoing()
-        });
+        for closing_windows in [&mut self.closing_windows, &mut self.closing_windows_behind] {
+            closing_windows.retain_mut(|closing| {
+                closing.advance_animations();
+                closing.are_animations_ongoing()
+            });
+        }
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
-        self.tiles.iter().any(Tile::are_animations_ongoing) || !self.closing_windows.is_empty()
+        self.tiles.iter().any(Tile::are_animations_ongoing) || self.has_closing_windows()
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
-        self.tiles.iter().any(Tile::are_transitions_ongoing) || !self.closing_windows.is_empty()
+        self.tiles.iter().any(Tile::are_transitions_ongoing) || self.has_closing_windows()
+    }
+
+    fn has_closing_windows(&self) -> bool {
+        !self.closing_windows.is_empty() || !self.closing_windows_behind.is_empty()
     }
 
     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
@@ -452,7 +501,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
             center_preferring_top_left_in_area(self.working_area, tile.tile_size())
         });
 
-        let data = Data::new(self.working_area, &tile, pos);
+        let mut data = Data::new(self.working_area, self.pos_area(), &tile, pos);
+        // Porcelain: a tile placed right above another one stays on the same side of the maximized
+        // window.
+        data.behind = idx > 0 && self.data.get(idx).is_some_and(|below| below.behind);
         self.data.insert(idx, data);
         self.tiles.insert(idx, tile);
 
@@ -493,9 +545,11 @@ impl<W: LayoutElement> FloatingSpace<W> {
         // Now, descendants is in back-to-front order, and repositioning them in the front-to-back
         // order will preserve the subsequent indices and work out right.
         let mut idx = idx;
+        let behind = self.data[idx].behind;
         #[allow(clippy::explicit_counter_loop)]
         for descendant_idx in descendants.into_iter().rev() {
             self.raise_window(descendant_idx, idx);
+            self.data[idx].behind = behind;
             idx += 1;
         }
     }
@@ -553,6 +607,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         id: &W::Id,
         blocker: TransactionBlocker,
     ) {
+        let behind = self.is_behind(id);
         let (tile, tile_pos) = self
             .tiles_with_render_positions_mut(false)
             .find(|(tile, _)| tile.window().id() == id)
@@ -564,7 +619,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
         let tile_size = tile.tile_size();
 
-        self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
+        self.start_close_animation_for_tile(
+            renderer, snapshot, tile_size, tile_pos, blocker, behind,
+        );
     }
 
     pub fn activate_window_without_raising(&mut self, id: &W::Id) -> bool {
@@ -588,6 +645,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         self.restore_minimized(idx);
 
         self.raise_window(idx, 0);
+        self.data[0].behind = false;
         self.active_window_id = Some(id.clone());
         self.bring_up_descendants_of(0);
 
@@ -650,6 +708,58 @@ impl<W: LayoutElement> FloatingSpace<W> {
             .map(|tile| tile.window().id().clone())
     }
 
+    /// Porcelain: puts the windows behind the maximized (or fullscreen) window `above`, which is
+    /// in the tiled layout. Its own dialogs stay in front of it.
+    pub fn put_behind(&mut self, above: &W) {
+        // Children are always stacked above their parents, so going back to front finds a dialog's
+        // parent before the dialog.
+        let mut in_front = vec![false; self.tiles.len()];
+        for i in (0..self.tiles.len()).rev() {
+            let win = self.tiles[i].window();
+            in_front[i] = win.is_child_of(above)
+                || (i + 1..self.tiles.len())
+                    .any(|below| in_front[below] && win.is_child_of(self.tiles[below].window()));
+        }
+
+        let mut front = 0;
+        for (i, in_front) in in_front.into_iter().enumerate() {
+            self.data[i].behind = !in_front;
+            if in_front {
+                self.raise_window(i, front);
+                front += 1;
+            }
+        }
+    }
+
+    /// Porcelain: no window is maximized (or it isn't shown): every window is in front.
+    pub fn put_in_front(&mut self) {
+        for data in &mut self.data {
+            data.behind = false;
+        }
+    }
+
+    /// Porcelain: puts the active window in front of the maximized window. The windows it was
+    /// covering stay behind.
+    pub fn put_active_in_front(&mut self) {
+        let active = self.active_window_id.as_ref();
+        let Some(idx) = active.and_then(|id| self.idx_of(id)) else {
+            return;
+        };
+        for data in &mut self.data[..=idx] {
+            data.behind = false;
+        }
+    }
+
+    /// Porcelain: whether the maximized window covers this one.
+    pub fn is_behind(&self, id: &W::Id) -> bool {
+        self.idx_of(id).is_some_and(|idx| self.data[idx].behind)
+    }
+
+    /// Porcelain: how many tiles, from the first, are in front of the maximized window.
+    pub fn count_in_front(&self) -> usize {
+        self.data.iter().take_while(|data| !data.behind).count()
+    }
+
     fn raise_window(&mut self, from_idx: usize, to_idx: usize) {
         assert!(to_idx <= from_idx);
 
@@ -666,6 +776,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
         tile_size: Size<f64, Logical>,
         tile_pos: Point<f64, Logical>,
         blocker: TransactionBlocker,
+        behind: bool,
     ) {
         let anim = Animation::new(
             self.clock.clone(),
@@ -686,6 +797,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
             renderer, snapshot, scale, tile_size, tile_pos, blocker, anim,
         );
         match res {
+            // Porcelain: a covered window fades out where it was, not over the maximized window.
+            Ok(closing) if behind => {
+                self.closing_windows_behind.push(closing);
+            }
             Ok(closing) => {
                 self.closing_windows.push(closing);
             }
@@ -1125,12 +1240,15 @@ impl<W: LayoutElement> FloatingSpace<W> {
         true
     }
 
+    /// Draws the windows that are in front of the maximized window, or those `behind` it. Without
+    /// one, all are in front.
     pub fn render<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
         xray_pos: XrayPos,
         view_rect: Rectangle<f64, Logical>,
         focus_ring: bool,
+        behind: bool,
         push: &mut dyn FnMut(FloatingSpaceRenderElement<R>),
     ) {
         let scale = Scale::from(self.scale);
@@ -1138,13 +1256,22 @@ impl<W: LayoutElement> FloatingSpace<W> {
         // Draw the closing windows on top of the other windows.
         //
         // FIXME: I guess this should rather preserve the stacking order when the window is closed.
-        for closing in self.closing_windows.iter().rev() {
+        let closing_windows = if behind {
+            &self.closing_windows_behind
+        } else {
+            &self.closing_windows
+        };
+        for closing in closing_windows.iter().rev() {
             let elem = closing.render(ctx.as_gles(), view_rect, scale);
             push(elem.into());
         }
 
         let active = self.active_window_id.clone();
-        for (tile, tile_pos) in self.tiles_with_render_positions() {
+        for ((tile, tile_pos), data) in zip(self.tiles_with_render_positions(), &self.data) {
+            if data.behind != behind {
+                continue;
+            }
+
             // Porcelain: minimized windows are hidden, once they have shrunk away.
             if tile.window().is_minimized() && !tile.is_minimize_animating() {
                 continue;
@@ -1215,7 +1342,22 @@ impl<W: LayoutElement> FloatingSpace<W> {
                 dy = -dy;
             };
 
-            let window_height = (original_window_size.h + dy).round() as i32;
+            let mut window_height = original_window_size.h + dy;
+
+            // Porcelain: the title bar can't go behind the top bar or the dock. Dragged by its top
+            // edge, the window stops growing (or shrinking) there; its bottom edge stays put.
+            if edges.contains(ResizeEdge::TOP) && self.options.layout.floating_by_default {
+                let idx = self.idx_of(window).unwrap();
+                let data = &self.data[idx];
+                let bottom = data.logical_pos.y + data.size.h;
+                let (min_y, max_y) = data.reachable_ys();
+                let decoration = data.size.h - self.tiles[idx].window_size().h;
+                window_height = window_height
+                    .min(bottom - min_y - decoration)
+                    .max(bottom - max_y - decoration);
+            }
+
+            let window_height = window_height.round() as i32;
             self.set_window_height(Some(window), SizeChange::SetFixed(window_height), false);
         }
 
@@ -1291,11 +1433,16 @@ impl<W: LayoutElement> FloatingSpace<W> {
     }
 
     pub fn scale_by_working_area(&self, pos: Point<f64, SizeFrac>) -> Point<f64, Logical> {
-        Data::scale_by_working_area(self.working_area, pos)
+        Data::scale_by_working_area(self.pos_area(), pos)
     }
 
     pub fn logical_to_size_frac(&self, logical_pos: Point<f64, Logical>) -> Point<f64, SizeFrac> {
-        Data::logical_to_size_frac_in_working_area(self.working_area, logical_pos)
+        Data::logical_to_size_frac_in_working_area(self.pos_area(), logical_pos)
+    }
+
+    /// The area that floating positions are fractions of.
+    fn pos_area(&self) -> Rectangle<f64, Logical> {
+        pos_area(&self.options, self.view_size, self.working_area)
     }
 
     fn move_and_animate(&mut self, idx: usize, new_pos: Point<f64, Logical>) {
@@ -1434,9 +1581,15 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
             data.verify_invariants();
 
+            // Porcelain
+            assert!(
+                i == 0 || !self.data[i - 1].behind || data.behind,
+                "windows behind the maximized one must be stacked below those in front of it"
+            );
+
             let mut data2 = *data;
             data2.update(tile);
-            data2.update_config(self.working_area);
+            data2.update_config(self.working_area, self.pos_area());
             assert_eq!(data, &data2, "tile data must be up to date");
 
             for tile_below in &self.tiles[i + 1..] {
@@ -1481,6 +1634,23 @@ fn compute_toplevel_bounds(
         f64::max(working_area_size.h - border, 1.),
     ))
     .to_i32_floor()
+}
+
+/// The area that floating positions are fractions of.
+///
+/// Porcelain: the whole output, so windows don't shift when the top bar and the dock give up their
+/// space for a maximized window and take it back afterwards (the working area changes, the output
+/// doesn't), and an unmaximized window comes back exactly where it was. Upstream: the working area.
+fn pos_area(
+    options: &Options,
+    view_size: Size<f64, Logical>,
+    working_area: Rectangle<f64, Logical>,
+) -> Rectangle<f64, Logical> {
+    if options.layout.floating_by_default {
+        Rectangle::from_size(view_size)
+    } else {
+        working_area
+    }
 }
 
 fn resolve_preset_size(preset: PresetSize, view_size: f64) -> ResolvedSize {

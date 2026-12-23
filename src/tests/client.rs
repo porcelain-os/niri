@@ -2,6 +2,7 @@ use std::cmp::min;
 use std::collections::HashMap;
 use std::fmt;
 use std::fmt::Write as _;
+use std::os::fd::AsFd as _;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,6 +36,8 @@ use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_display::WlDisplay;
 use wayland_client::protocol::wl_output::{self, WlOutput};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
+use wayland_client::protocol::wl_shm::{Format, WlShm};
+use wayland_client::protocol::wl_shm_pool::WlShmPool;
 use wayland_client::protocol::wl_surface::{self, WlSurface};
 use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
 
@@ -60,6 +63,8 @@ pub struct State {
     pub layer_shell: Option<ZwlrLayerShellV1>,
     pub spbm: Option<WpSinglePixelBufferManagerV1>,
     pub viewporter: Option<WpViewporter>,
+    // Porcelain: shared memory buffers, for pictures in the glass tests.
+    pub shm: Option<WlShm>,
     // Porcelain: xdg-decoration, for title bar tests.
     pub decoration_manager: Option<ZxdgDecorationManagerV1>,
 
@@ -190,6 +195,7 @@ impl Client {
             layer_shell: None,
             spbm: None,
             viewporter: None,
+            shm: None,
             decoration_manager: None,
             windows: Vec::new(),
             layers: Vec::new(),
@@ -529,6 +535,8 @@ impl Dispatch<WlRegistry, ()> for State {
                 } else if interface == WpViewporter::interface().name {
                     let version = min(version, WpViewporter::interface().version);
                     state.viewporter = Some(registry.bind(name, version, qh, ()));
+                } else if interface == WlShm::interface().name {
+                    state.shm = Some(registry.bind(name, 1, qh, ()));
                 } else if interface == ZxdgDecorationManagerV1::interface().name {
                     // Porcelain: xdg-decoration, for title bar tests.
                     let version = min(version, ZxdgDecorationManagerV1::interface().version);
@@ -837,5 +845,58 @@ impl Dispatch<ZxdgToplevelDecorationV1, WlSurface> for State {
             }
             _ => unreachable!(),
         }
+    }
+}
+
+// Porcelain: pictures in the glass tests.
+impl Client {
+    /// A `w` × `h` buffer with these pixels: blue, green, red, alpha.
+    pub fn picture_buffer(&self, w: i32, h: i32, pixels: &[u8]) -> WlBuffer {
+        use std::io::Write as _;
+        assert_eq!(pixels.len(), (w * h * 4) as usize);
+        static NEXT: IdCounter = IdCounter::new();
+        let name = format!("niri-test-{}-{}", std::process::id(), NEXT.next());
+        let path = std::env::temp_dir().join(name);
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        file.write_all(pixels).unwrap();
+        let shm = self.state.shm.as_ref().unwrap();
+        let pool = shm.create_pool(file.as_fd(), w * h * 4, &self.qh, ());
+        let see_through = pixels.iter().skip(3).step_by(4).any(|a| *a != 255);
+        let format = if see_through {
+            Format::Argb8888
+        } else {
+            Format::Xrgb8888
+        };
+        pool.create_buffer(0, w, h, w * 4, format, &self.qh, ())
+    }
+}
+
+impl Dispatch<WlShm, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlShm,
+        _event: <WlShm as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlShmPool, ()> for State {
+    fn event(
+        _state: &mut Self,
+        _proxy: &WlShmPool,
+        _event: <WlShmPool as wayland_client::Proxy>::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qhandle: &QueueHandle<Self>,
+    ) {
     }
 }

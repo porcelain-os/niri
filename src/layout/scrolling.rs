@@ -448,6 +448,27 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         Some(&mut col.tiles[col.active_tile_idx])
     }
 
+    /// The area that maximized windows take.
+    fn maximized_area(&self) -> Rectangle<f64, Logical> {
+        maximized_area(&self.options, self.view_size, self.parent_area)
+    }
+
+    /// Porcelain: the maximized or fullscreen window that covers the screen, if the active column
+    /// has one, or is about to.
+    pub fn covering_window(&self) -> Option<&W> {
+        let col = self.columns.get(self.active_column_idx)?;
+        col.covers_screen()
+            .then(|| col.tiles[col.active_tile_idx].window())
+    }
+
+    /// Porcelain: whether this window is drawn right over the screen, wherever its column is (see
+    /// `Column::stacked_x()`).
+    pub fn is_stacked(&self, window: &W::Id) -> bool {
+        self.columns
+            .iter()
+            .any(|col| col.contains(window) && col.stacked_x(0.).is_some())
+    }
+
     pub fn is_active_pending_fullscreen(&self) -> bool {
         if self.columns.is_empty() {
             return false;
@@ -554,7 +575,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let (area, padding) = if mode.is_maximized() {
-            (self.parent_area, 0.)
+            (self.maximized_area(), 0.)
         } else {
             (self.working_area, self.options.layout.gaps)
         };
@@ -580,7 +601,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         }
 
         let area = if mode.is_maximized() {
-            self.parent_area
+            self.maximized_area()
         } else {
             self.working_area
         };
@@ -2340,8 +2361,12 @@ impl<W: LayoutElement> ScrollingSpace<W> {
     }
 
     fn columns_mut(&mut self) -> impl Iterator<Item = (&mut Column<W>, f64)> + '_ {
+        let view_pos = self.view_pos();
         let offsets = self.column_xs(self.data.iter().copied());
-        zip(&mut self.columns, offsets)
+        zip(&mut self.columns, offsets).map(move |(col, x)| {
+            let x = col.stacked_x(view_pos).unwrap_or(x);
+            (col, x)
+        })
     }
 
     fn columns_in_render_order(&self) -> impl Iterator<Item = (&Column<W>, f64)> + '_ {
@@ -2355,11 +2380,21 @@ impl<W: LayoutElement> ScrollingSpace<W> {
             (first, active, rest)
         };
 
+        let view_pos = if self.columns.is_empty() {
+            0.
+        } else {
+            self.view_pos()
+        };
         let columns = active.iter().chain(first).chain(rest);
-        zip(columns, offsets)
+        zip(columns, offsets).map(move |(col, x)| (col, col.stacked_x(view_pos).unwrap_or(x)))
     }
 
     fn columns_in_render_order_mut(&mut self) -> impl Iterator<Item = (&mut Column<W>, f64)> + '_ {
+        let view_pos = if self.columns.is_empty() {
+            0.
+        } else {
+            self.view_pos()
+        };
         let offsets = self.column_xs_in_render_order(self.data.iter().copied());
 
         let (first, active, rest) = if self.columns.is_empty() {
@@ -2371,7 +2406,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
         };
 
         let columns = active.iter_mut().chain(first).chain(rest);
-        zip(columns, offsets)
+        zip(columns, offsets).map(move |(col, x)| {
+            let x = col.stacked_x(view_pos).unwrap_or(x);
+            (col, x)
+        })
     }
 
     pub fn tiles_with_render_positions(
@@ -3212,7 +3250,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                 let mode = col.sizing_mode();
 
                 let area = if mode.is_maximized() {
-                    self.parent_area
+                    self.maximized_area()
                 } else {
                     self.working_area
                 };
@@ -3245,7 +3283,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let mode = col.sizing_mode();
 
                     let area = if mode.is_maximized() {
-                        self.parent_area
+                        self.maximized_area()
                     } else {
                         self.working_area
                     };
@@ -3399,7 +3437,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let mode = col.sizing_mode();
 
                     let area = if mode.is_maximized() {
-                        self.parent_area
+                        self.maximized_area()
                     } else {
                         self.working_area
                     };
@@ -3433,7 +3471,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
                     let mode = col.sizing_mode();
 
                     let area = if mode.is_maximized() {
-                        self.parent_area
+                        self.maximized_area()
                     } else {
                         self.working_area
                     };
@@ -4139,6 +4177,27 @@ impl<W: LayoutElement> Column<W> {
         self.is_pending_fullscreen
     }
 
+    /// Porcelain: whether the column is maximized or fullscreen, or about to be.
+    fn covers_screen(&self) -> bool {
+        !self.pending_sizing_mode().is_normal() || !self.sizing_mode().is_normal()
+    }
+
+    /// Porcelain: where to draw the column if it is a maximized (or fullscreen) window that floats
+    /// otherwise, with the view at `view_pos`.
+    ///
+    /// Such windows don't sit side by side and scroll like tiled ones. They all cover the screen,
+    /// one over the other, like maximized windows everywhere else.
+    fn stacked_x(&self, view_pos: f64) -> Option<f64> {
+        let floats = self.tiles[self.active_tile_idx].restore_to_floating;
+        (self.options.layout.floating_by_default && floats && self.covers_screen())
+            .then(|| view_pos - self.render_offset().x)
+    }
+
+    /// The area that maximized windows take.
+    fn maximized_area(&self) -> Rectangle<f64, Logical> {
+        maximized_area(&self.options, self.view_size, self.parent_area)
+    }
+
     pub fn is_pending_maximized(&self) -> bool {
         self.is_pending_maximized
     }
@@ -4418,6 +4477,7 @@ impl<W: LayoutElement> Column<W> {
     fn update_tile_sizes_with_transaction(&mut self, animate: bool, transaction: Transaction) {
         let sizing_mode = self.pending_sizing_mode();
         if matches!(sizing_mode, SizingMode::Fullscreen | SizingMode::Maximized) {
+            let maximized_area = self.maximized_area();
             for (tile_idx, tile) in self.tiles.iter_mut().enumerate() {
                 // In tabbed mode, only the visible window participates in the transaction.
                 let is_active = tile_idx == self.active_tile_idx;
@@ -4430,7 +4490,7 @@ impl<W: LayoutElement> Column<W> {
                 if matches!(sizing_mode, SizingMode::Fullscreen) {
                     tile.request_fullscreen(animate, transaction);
                 } else {
-                    tile.request_maximized(self.parent_area.size, animate, transaction);
+                    tile.request_maximized(maximized_area.size, animate, transaction);
                 }
             }
             return;
@@ -5172,7 +5232,7 @@ impl<W: LayoutElement> Column<W> {
         match self.sizing_mode() {
             SizingMode::Normal => (),
             SizingMode::Maximized => {
-                origin.y += self.parent_area.loc.y;
+                origin.y += self.maximized_area().loc.y;
                 return origin;
             }
             SizingMode::Fullscreen => return origin,
@@ -5485,6 +5545,22 @@ fn compute_new_view_offset(
         -padding
     } else {
         -(view_width - padding - new_col_width)
+    }
+}
+
+/// The area that maximized windows take: the working area, or with Porcelain the whole output.
+///
+/// The top bar and the dock give up their space once a window is maximized. Asking the app for the
+/// whole output right away makes it redraw once, not twice, and the frame glides once.
+fn maximized_area(
+    options: &Options,
+    view_size: Size<f64, Logical>,
+    parent_area: Rectangle<f64, Logical>,
+) -> Rectangle<f64, Logical> {
+    if options.layout.floating_by_default {
+        Rectangle::from_size(view_size)
+    } else {
+        parent_area
     }
 }
 
