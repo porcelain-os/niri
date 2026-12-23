@@ -516,3 +516,74 @@ fn the_window_body_is_not_the_band() {
     move_pointer(&mut f, 1380., 500.);
     assert!(f.niri_state().niri.resize_band_hover.is_none());
 }
+
+/// Moves the pointer the way real input does: the surface under it gets pointer focus.
+fn move_cursor(f: &mut Fixture, x: f64, y: f64) {
+    let state = f.niri_state();
+    state.niri.pointer_visibility = crate::niri::PointerVisibility::Visible;
+    state.move_cursor(Point::from((x, y)));
+    state.update_title_bar_hover();
+}
+
+fn cursor(f: &mut Fixture) -> smithay::input::pointer::CursorImageStatus {
+    f.niri_state().niri.cursor_manager.cursor_image().clone()
+}
+
+#[test]
+fn leaving_the_band_inside_a_window_restores_the_apps_cursor() {
+    use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+    use smithay::input::SeatHandler as _;
+
+    let (mut f, _, surface) = open_window(Some(Mode::ServerSide));
+
+    // The window's surface spans x 560..1360. On it, the app asks for a text cursor.
+    move_cursor(&mut f, 700., 500.);
+    let state = f.niri_state();
+    let under = state.niri.pointer_contents.surface.as_ref();
+    let under = under.map(|(s, _)| s.id().protocol_id());
+    assert_eq!(under, Some(surface.id().protocol_id()));
+    let seat = state.niri.seat.clone();
+    state.cursor_image(&seat, CursorImageStatus::Named(CursorIcon::Text));
+    assert_eq!(cursor(&mut f), CursorImageStatus::Named(CursorIcon::Text));
+
+    // 1 px inside the left edge is still the band (and still the app's surface).
+    move_cursor(&mut f, 561., 500.);
+    assert_eq!(
+        cursor(&mut f),
+        CursorImageStatus::Named(CursorIcon::WResize)
+    );
+
+    // Back into the window: the app's cursor, not the resize cursor. The pointer never left the
+    // app's surface, so the app doesn't ask for its cursor again.
+    move_cursor(&mut f, 600., 500.);
+    assert!(f.niri_state().niri.resize_band_hover.is_none());
+    assert_eq!(cursor(&mut f), CursorImageStatus::Named(CursorIcon::Text));
+}
+
+#[test]
+fn the_band_shows_the_resize_cursor_whatever_the_app_asks() {
+    use smithay::input::pointer::{CursorIcon, CursorImageStatus};
+    use smithay::input::SeatHandler as _;
+
+    let (mut f, _, _) = open_window(Some(Mode::ServerSide));
+    move_cursor(&mut f, 561., 500.);
+    let state = f.niri_state();
+    let seat = state.niri.seat.clone();
+    state.cursor_image(&seat, CursorImageStatus::Named(CursorIcon::Text));
+    assert_eq!(
+        cursor(&mut f),
+        CursorImageStatus::Named(CursorIcon::WResize)
+    );
+}
+
+#[test]
+fn leaving_the_band_onto_nothing_shows_the_default_cursor() {
+    use smithay::input::pointer::CursorImageStatus;
+
+    let (mut f, _, _) = open_window(Some(Mode::ServerSide));
+    move_cursor(&mut f, 557., 500.);
+    assert!(f.niri_state().niri.resize_band_hover.is_some());
+    move_cursor(&mut f, 400., 500.);
+    assert!(f.niri_state().niri.resize_band_hover.is_none());
+    assert_eq!(cursor(&mut f), CursorImageStatus::default_named());
+}

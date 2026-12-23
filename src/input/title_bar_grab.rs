@@ -163,17 +163,20 @@ impl State {
             return;
         }
 
+        // Leaving the band: back to the cursor the surface under the pointer last asked for. The
+        // band reaches 2 px inside the window, so the pointer can leave it without entering a new
+        // surface, and then nothing would ask for a cursor again.
         let image = match &hover {
             Some((_, edges)) => CursorImageStatus::Named(edges.cursor_icon()),
+            None if self.niri.pointer_contents.surface.is_some() => {
+                self.niri.surface_cursor_image.clone()
+            }
             None => CursorImageStatus::default_named(),
         };
-        // Leaving the band onto a surface: the surface sets its own cursor on enter.
-        let left_band = hover.is_none();
         self.niri.resize_band_hover = hover;
-        if !left_band || self.niri.pointer_contents.surface.is_none() {
-            self.niri.cursor_manager.set_cursor_image(image);
-            self.niri.queue_redraw_all();
-        }
+        self.niri.cursor_manager.set_cursor_image(image);
+        // FIXME: granular.
+        self.niri.queue_redraw_all();
     }
 
     /// Porcelain: handles a left-button press that may be on a window's resize band.
