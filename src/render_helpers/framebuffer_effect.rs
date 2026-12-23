@@ -80,7 +80,9 @@ impl FramebufferEffect {
             .unwrap_or((params.geometry, CornerRadius::default()));
 
         let visible = params.geometry;
+        // Whole pixels, or the glass would be rounded away from the window's edge as it moves.
         let margin = blur_options.map_or(0., glass::margin);
+        let margin = (margin * params.scale).ceil() / params.scale;
         let geometry = Rectangle::new(
             visible.loc - Point::from((margin, margin)),
             visible.size + Size::from((margin, margin)).upscale(2.),

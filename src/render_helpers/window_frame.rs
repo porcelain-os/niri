@@ -16,9 +16,20 @@ use super::shader_element::ShaderRenderElement;
 use super::shaders::ProgramType;
 use crate::backend::tty::{TtyFrame, TtyRenderer, TtyRendererError};
 use crate::render_helpers::renderer::AsGlesFrame as _;
+use crate::utils::round_logical_in_physical_max1;
 
-/// How far outside the window something is drawn.
-const MARGIN: f64 = window::SHADOW_REACH + window::SHADOW_DROP;
+/// How far outside the window something is drawn, in whole pixels of the display.
+///
+/// With half a pixel left over, as at a scale of 1.25, the frame would be rounded to either side of
+/// the window's own edge as it moves, and the edge light would flicker.
+fn margin(scale: f64) -> f64 {
+    ((window::SHADOW_REACH + window::SHADOW_DROP) * scale).ceil() / scale
+}
+
+/// Whole pixels, so that the edge light is a crisp line.
+fn edge_width(scale: f64) -> f64 {
+    round_logical_in_physical_max1(scale, glass::EDGE_WIDTH)
+}
 
 /// The shadow and edge light of one window.
 #[derive(Debug)]
@@ -62,6 +73,8 @@ impl WindowFrame {
         shadow: f64,
         alpha: f32,
     ) {
+        // The window ends on a whole pixel, too.
+        let size = size.to_physical_precise_round(scale).to_logical(scale);
         let params = Params {
             size,
             radius: radius.fit_to(size.w as f32, size.h as f32),
@@ -82,14 +95,15 @@ impl WindowFrame {
         };
         let angle = (glass::EDGE_ANGLE as f64).to_radians();
         let direction = [angle.sin() as f32, -angle.cos() as f32];
-        let area = size + Size::from((MARGIN, MARGIN)).upscale(2.);
+        let margin = margin(scale);
+        let area = size + Size::from((margin, margin)).upscale(2.);
         self.shader.update(
             area,
             None,
             scale as f32,
             alpha,
             Rc::new([
-                Uniform::new("window_loc", [MARGIN as f32; 2]),
+                Uniform::new("window_loc", [margin as f32; 2]),
                 Uniform::new("window_size", [size.w as f32, size.h as f32]),
                 Uniform::new("corner_radius", <[f32; 4]>::from(params.radius)),
                 Uniform::new(
@@ -104,7 +118,7 @@ impl WindowFrame {
                     "edge_strength",
                     [colors.edge_start.a, colors.edge_middle.a, colors.edge_end.a],
                 ),
-                Uniform::new("edge_width", glass::EDGE_WIDTH as f32),
+                Uniform::new("edge_width", edge_width(scale) as f32),
                 Uniform::new("edge_direction", direction),
                 Uniform::new("edge_middle", glass::EDGE_MIDDLE as f32),
             ]),
@@ -126,17 +140,18 @@ impl WindowFrame {
             f32::max(r.bottom_left, r.bottom_right),
         ));
         // A pixel more than the edge light, for its soft side.
-        let edge = glass::EDGE_WIDTH + 1. / params.scale;
-        let area = params.size + Size::from((MARGIN, MARGIN)).upscale(2.);
+        let edge = edge_width(params.scale) + 1. / params.scale;
+        let margin = margin(params.scale);
+        let area = params.size + Size::from((margin, margin)).upscale(2.);
         let hollow = [(edge, radius), (radius, edge)].map(|(x, y)| {
             let (w, h) = (params.size.w - x * 2., params.size.h - y * 2.);
             Rectangle::new(
-                Point::from(((MARGIN + x) / area.w, (MARGIN + y) / area.h)),
+                Point::from(((margin + x) / area.w, (margin + y) / area.h)),
                 Size::from((f64::max(0., w / area.w), f64::max(0., h / area.h))),
             )
         });
 
-        let location = location - Point::from((MARGIN, MARGIN));
+        let location = location - Point::from((margin, margin));
         Some(WindowFrameRenderElement {
             shader: self.shader.clone().with_location(location),
             hollow,

@@ -213,9 +213,9 @@ impl Scene {
     }
 
     /// Makes everything this many times bigger, like on a high-resolution display.
-    pub fn set_scale(&mut self, scale: i32) {
+    pub fn set_scale(&mut self, scale: f64) {
         let output = self.f.niri_output(1);
-        let scale = smithay::output::Scale::Integer(scale);
+        let scale = smithay::output::Scale::Fractional(scale);
         output.change_current_state(None, None, Some(scale), None);
         self.f.niri().output_resized(&output);
         self.scale = output.current_scale().fractional_scale();
@@ -325,7 +325,7 @@ impl Scene {
 
     /// Forgets everything drawn so far.
     pub fn start_over(&mut self) {
-        self.tracker = OutputDamageTracker::new((W, H), 1., Transform::Normal);
+        self.tracker = OutputDamageTracker::new((W, H), self.scale, Transform::Normal);
         self.panes = Default::default();
     }
 
@@ -730,7 +730,7 @@ fn egl_glass_shadow_and_edge_light_fit_the_window_at_any_scale() {
     for (dark, scale) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
         let what = format!("dark: {dark}, scale: {scale}");
         let mut s = Scene::new(dark, &picture(W, H, |_, _| [128, 128, 128]), "");
-        s.set_scale(scale);
+        s.set_scale(f64::from(scale));
         s.open();
         s.settle();
         s.place(100., 60.);
@@ -813,9 +813,10 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
         picture(W, H, |_, y| lines(y)),
         picture(W, H, |x, _| lines(x)),
     ];
-    for dark in [true, false] {
+    for (dark, scale) in [(true, 1.), (false, 1.), (true, 1.25), (false, 1.25)] {
         for (page, sideways) in pages.iter().zip([false, true]) {
             let mut s = Scene::new(dark, page, "");
+            s.set_scale(scale);
             s.open();
             s.settle();
             // How bright it is at the very edge, just inside and further in, at each step.
@@ -823,7 +824,7 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
             for step in 0..20 {
                 let (x, y) = if sideways { (step, 0) } else { (0, step) };
                 let (x, y) = (300 + x, 200 + y);
-                s.place(f64::from(x), f64::from(y));
+                s.place(f64::from(x) / scale, f64::from(y) / scale);
                 s.settle();
                 s.frame();
                 let pixels = s.pixels();
@@ -841,11 +842,11 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
                 let least = seen.iter().copied().fold(f64::MAX, f64::min);
                 let most = seen.iter().copied().fold(0., f64::max);
                 println!(
-                    "dark: {dark}, sideways: {sideways}, {depth} px in: {least:.1} to {most:.1}"
+                    "dark: {dark}, scale: {scale}, sideways: {sideways}, {depth} px in: {least:.1} to {most:.1}"
                 );
                 assert!(
                     most - least < 3.,
-                    "the edge pulsates (dark: {dark}, sideways: {sideways}, {depth} px in): \
+                    "the edge pulsates (dark: {dark}, scale: {scale}, sideways: {sideways}, {depth} px in): \
                      {least:.1} to {most:.1}"
                 );
             }
@@ -855,7 +856,14 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
 
 #[test]
 fn egl_glass_partial_redraws_look_like_full_ones() {
+    for scale in [1., 1.25] {
+        partial_redraws_look_like_full_ones(scale);
+    }
+}
+
+fn partial_redraws_look_like_full_ones(scale: f64) {
     let mut s = Scene::new(true, &wallpaper(true), "");
+    s.set_scale(scale);
     let new_texture = |s: &mut Scene| -> GlesTexture {
         let backend = s.f.niri_state().backend.headless();
         backend
@@ -926,7 +934,7 @@ fn egl_glass_partial_redraws_look_like_full_ones() {
         // All of it afresh, elsewhere.
         let spare = new_texture(&mut s);
         let texture = std::mem::replace(&mut s.texture, spare);
-        let tracker = OutputDamageTracker::new((W, H), 1., Transform::Normal);
+        let tracker = OutputDamageTracker::new((W, H), scale, Transform::Normal);
         let tracker = std::mem::replace(&mut s.tracker, tracker);
         let panes = std::mem::take(&mut s.panes);
         s.age = 0;
@@ -935,7 +943,7 @@ fn egl_glass_partial_redraws_look_like_full_ones() {
         (s.texture, s.tracker, s.panes) = (texture, tracker, panes);
 
         let differ = now.iter().zip(&fresh).filter(|(a, b)| a.abs_diff(**b) > 3);
-        assert_eq!(differ.count(), 0, "step {step}");
+        assert_eq!(differ.count(), 0, "scale {scale}, step {step}");
     }
 }
 
@@ -993,6 +1001,114 @@ fn egl_glass_stays_the_same_while_a_window_resizes() {
             assert!(
                 between >= 5,
                 "no animation to {width} (dark: {dark}): {widths:?}"
+            );
+            s.settle();
+        }
+    }
+}
+
+/// The scales a display can have; between whole numbers, half pixels turn up everywhere.
+const SCALES: [f64; 6] = [1., 1.1, 1.25, 1.5, 1.75, 2.];
+
+/// Where the focused window is on the screen, in pixels: x, y, width, height.
+fn window_area(s: &mut Scene) -> (i32, i32, i32, i32) {
+    let scale = s.scale;
+    let workspace = s.f.niri().layout.active_workspace().unwrap();
+    let (tile, pos, _) = workspace.tiles_with_render_positions().next().unwrap();
+    let size = tile.animated_tile_size();
+    let px = |x: f64| (x * scale).round() as i32;
+    (px(pos.x), px(pos.y), px(size.w), px(size.h))
+}
+
+#[test]
+fn egl_glass_looks_the_same_wherever_a_window_is() {
+    for (dark, scale) in SCALES.map(|s| (true, s)).into_iter().chain([(false, 1.25)]) {
+        // The grain stays where it is on the screen, so leave it out.
+        let no_grain = "window-rule {\n background-effect {\n noise 0.0\n }\n }";
+        let mut s = Scene::new(dark, &picture(W, H, |_, _| [100; 3]), no_grain);
+        s.set_scale(scale);
+        s.open();
+        s.settle();
+
+        // Every pixel of the window and around it, at each step.
+        let mut first: Option<Vec<[u8; 3]>> = None;
+        let mut worst = (0, String::new());
+        for step in 0..12 {
+            let by = f64::from(step) * 0.8;
+            s.place(45. + by, 45. + by);
+            s.settle();
+            s.frame();
+            let (x, y, w, h) = window_area(&mut s);
+            let around = (x - 40, y - 40, w + 80, h + 80);
+            let now: Vec<_> = area(&s.pixels(), around).collect();
+            let first = first.get_or_insert_with(|| now.clone());
+            for (i, (a, b)) in first.iter().zip(&now).enumerate() {
+                let change = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap();
+                if change > worst.0 {
+                    let (x, y) = (i as i32 % (w + 80) - 40, i as i32 / (w + 80) - 40);
+                    worst = (change, format!("{a:?} to {b:?} at {x}, {y} of {w}, {h}"));
+                }
+            }
+        }
+        let (change, what) = worst;
+        assert!(change <= 3, "dark: {dark}, scale: {scale}: {what}");
+    }
+}
+
+#[test]
+fn egl_glass_edge_light_stays_on_the_edge_while_a_window_resizes() {
+    let animations = r#"
+        animations {
+            window-resize {
+                duration-ms 240
+                curve "linear"
+            }
+        }
+    "#;
+    for scale in SCALES {
+        let mut s = Scene::new(true, &picture(W, H, |_, _| [60; 3]), animations);
+        s.set_scale(scale);
+        let window = s.open();
+        s.settle();
+        s.place(60., 60.);
+        s.settle();
+        for width in [811, 660] {
+            let start = s.stop_clock();
+            let change = niri_ipc::SizeChange::SetFixed(width);
+            s.f.niri().layout.set_window_width(None, change);
+            s.answer(&window);
+            let mut seen: [Vec<i32>; 6] = Default::default();
+            for ms in (0..=280).step_by(12) {
+                s.at(start, ms);
+                s.frame();
+                let (x, y, w, _) = window_area(&mut s);
+                let pixels = s.pixels();
+                let mean = |x: i32| {
+                    let sum: i32 = area(&pixels, (x, y + 200, 1, 150))
+                        .map(|c| i32::from(c[1]))
+                        .sum();
+                    sum / 150
+                };
+                // Just outside, at the edge and inside, on both sides.
+                let columns = [x - 1, x, x + 6, x + w, x + w - 1, x + w - 7];
+                for (seen, column) in seen.iter_mut().zip(columns) {
+                    seen.push(mean(column));
+                }
+            }
+            for (seen, place) in seen
+                .iter()
+                .zip(["outside", "edge", "inside"].iter().cycle())
+            {
+                let (least, most) = (seen.iter().min().unwrap(), seen.iter().max().unwrap());
+                // The light shifts a little along the edge with the window's shape.
+                assert!(
+                    most - least <= 8,
+                    "scale {scale}, to {width}, {place}: {seen:?}"
+                );
+            }
+            assert!(
+                seen[1].iter().all(|x| *x > 80) && seen[4].iter().all(|x| *x > 80),
+                "scale {scale}: no edge light: {seen:?}"
             );
             s.settle();
         }
