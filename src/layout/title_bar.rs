@@ -6,7 +6,8 @@
 //!
 //! Look, from the Porcelain design deck ("Window Style", "Glass Material", "Color Palette"):
 //! glass background, centered title in Red Hat Display, Feather's minus, square and x icons with
-//! a thin 1px stroke on the right, the window's corner radius on top, no shadow and no outline.
+//! a thin 1px stroke on the right, the window's corner radius on top. The blur behind it is drawn
+//! by the tile, in one piece with the window's.
 //!
 //! Everything here is rendered once into textures and reused; a texture is redrawn only when
 //! the title, scale, colors or available width change.
@@ -27,15 +28,11 @@ use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
 
 use crate::animation::{Animation, Clock};
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::{
-    BackgroundEffect, BackgroundEffectElement, RenderParams,
-};
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
-use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
 use crate::utils::{round_logical_in_physical, to_physical_precise_round};
 
@@ -161,6 +158,11 @@ impl Palette {
     }
 }
 
+/// The solid color that replaces glass with Reduce transparency.
+pub fn solid_color(config: niri_config::Porcelain) -> Color {
+    palette(config).solid
+}
+
 fn palette(config: niri_config::Porcelain) -> &'static Palette {
     if config.dark_mode {
         &DARK
@@ -204,7 +206,6 @@ niri_render_elements! {
         Texture = PrimaryGpuTextureRenderElement,
         Tint = BorderRenderElement,
         SolidColor = SolidColorRenderElement,
-        BackgroundEffect = BackgroundEffectElement,
     }
 }
 
@@ -215,8 +216,6 @@ pub struct TitleBar {
     background: BorderRenderElement,
     /// Fallback background when the rounded-corner shader is missing.
     background_fallback: SolidColorBuffer,
-    /// Blur behind the bar.
-    blur: BackgroundEffect,
     /// The control whose glow is showing (fading in, shown, or fading out).
     hover_button: Option<TitleBarButton>,
     /// Whether that control looks pressed.
@@ -269,7 +268,6 @@ impl TitleBar {
         Self {
             background: BorderRenderElement::empty(),
             background_fallback: SolidColorBuffer::new((0., 0.), [0., 0., 0., 0.]),
-            blur: BackgroundEffect::new(),
             hover_button: None,
             hover_pressed: false,
             hover_alpha: HoverAlpha::Static(0.),
@@ -287,14 +285,8 @@ impl TitleBar {
         }
     }
 
-    pub fn update_config(
-        &mut self,
-        config: niri_config::Porcelain,
-        blur_config: niri_config::Blur,
-        animations_off: bool,
-    ) {
+    pub fn update_config(&mut self, config: niri_config::Porcelain, animations_off: bool) {
         self.config = config;
-        self.blur.update_config(blur_config);
         self.animations_off = animations_off;
     }
 
@@ -350,6 +342,7 @@ impl TitleBar {
         radius: CornerRadius,
         scale: f64,
         controls: ControlsState,
+        glass_window: bool,
     ) {
         self.width = width;
         self.is_active = is_active;
@@ -381,7 +374,9 @@ impl TitleBar {
         let radius = radius.fit_to(size.w as f32, size.h as f32);
 
         let palette = palette(self.config);
-        let color = if self.config.reduce_transparency {
+        // On a glass window that is solid now, the tile draws the solid color behind bar and
+        // window.
+        let color = if self.config.reduce_transparency && !glass_window {
             palette.solid
         } else {
             palette.glass_tint
@@ -402,16 +397,6 @@ impl TitleBar {
         );
         self.background_fallback
             .update(size, color.to_array_premul());
-
-        // Glass is blur with the deck's saturation and noise, which come from the `blur {}`
-        // config section. Reduce transparency turns the blur off.
-        let effect = niri_config::BackgroundEffect {
-            blur: Some(!self.config.reduce_transparency),
-            xray: Some(false),
-            noise: None,
-            saturation: None,
-        };
-        self.blur.update_render_elements(radius, effect, false);
     }
 
     /// Renders the bar with its top left corner at `location`.
@@ -423,7 +408,6 @@ impl TitleBar {
         location: Point<f64, Logical>,
         title: Option<&str>,
         scale: f64,
-        xray_pos: XrayPos,
         push: &mut dyn FnMut(TitleBarRenderElement),
     ) {
         let palette = palette(self.config);
@@ -508,7 +492,7 @@ impl TitleBar {
             }
         }
 
-        // Background: tint (or solid color) over the blur.
+        // Background: tint (or solid color).
         if has_shader {
             let elem = self.background.clone().with_location(location);
             push(TitleBarRenderElement::Tint(elem));
@@ -520,20 +504,6 @@ impl TitleBar {
                 Kind::Unspecified,
             );
             push(TitleBarRenderElement::SolidColor(elem));
-        }
-
-        if !self.config.reduce_transparency {
-            let geometry = Rectangle::new(location, Size::from((self.width, HEIGHT)));
-            let params = RenderParams {
-                geometry,
-                subregion: None,
-                clip: Some((geometry, CornerRadius::default())),
-                scale,
-            };
-            self.blur
-                .render(ctx.as_gles(), None, params, xray_pos, &mut |elem| {
-                    push(TitleBarRenderElement::BackgroundEffect(elem))
-                });
         }
     }
 }

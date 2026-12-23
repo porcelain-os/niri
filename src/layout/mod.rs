@@ -200,6 +200,14 @@ pub trait LayoutElement {
         let _ = (ctx, location, scale, alpha, xray_pos, push);
     }
 
+    /// Porcelain: the effect of a window that is glass all over.
+    ///
+    /// Its glass is drawn by the tile, in one piece with the title bar's, instead of by
+    /// `render_background_effect()`.
+    fn glass(&self) -> Option<niri_config::BackgroundEffect> {
+        None
+    }
+
     /// Renders the background effect behind the main surface of the element.
     #[allow(clippy::too_many_arguments)]
     fn render_background_effect(
@@ -210,6 +218,7 @@ pub trait LayoutElement {
         _clip_to_geometry: bool,
         _surface_anim_scale: Scale<f64>,
         _radius: CornerRadius,
+        _alpha: f32,
         _xray_pos: XrayPos,
         _push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
@@ -679,7 +688,7 @@ impl Options {
             animations: config.porcelain.animations(&config.animations),
             gestures: config.gestures,
             overview: config.overview,
-            blur: config.blur,
+            blur: config.porcelain.blur(config.blur),
             porcelain: config.porcelain,
             disable_resize_throttling: config.debug.disable_resize_throttling,
             disable_transactions: config.debug.disable_transactions,

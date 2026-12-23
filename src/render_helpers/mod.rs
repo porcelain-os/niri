@@ -34,6 +34,7 @@ pub mod damage;
 pub mod debug;
 pub mod effect_buffer;
 pub mod framebuffer_effect;
+pub mod glass;
 pub mod gradient_fade_texture;
 pub mod memory;
 pub mod offscreen;
@@ -49,6 +50,7 @@ pub mod snapshot;
 pub mod solid_color;
 pub mod surface;
 pub mod texture;
+pub mod window_frame;
 pub mod xray;
 
 /// A rendering context.

@@ -18,9 +18,95 @@ pub struct TransformedRegion {
     pub scale: Scale<f64>,
     /// Translation to apply to each rect after scaling.
     pub offset: Point<f64, Logical>,
+    /// Porcelain: the rounded rects that the rects make up, if they do.
+    pub shapes: Option<Arc<Vec<RoundedRect>>>,
+}
+
+/// Porcelain: a rounded rect, described by a region with whole pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RoundedRect {
+    pub rect: Rectangle<i32, Logical>,
+    pub radius: i32,
+}
+
+impl RoundedRect {
+    /// How far in from the sides the region's row `row` starts: the pixels that are all inside.
+    fn inset(&self, row: i32) -> i32 {
+        let row = min(row, self.rect.size.h - 1 - row);
+        if row >= self.radius {
+            return 0;
+        }
+        let (r, up) = (f64::from(self.radius), f64::from(self.radius - row));
+        (r - f64::max(0., r * r - up * up).sqrt()).ceil() as i32
+    }
+
+    /// Finds the shape that `rows` (from top to bottom, each below the last) were made from.
+    fn from_rows(rows: &[Rectangle<i32, Logical>]) -> Option<Self> {
+        let first = rows.first()?;
+        let last = rows.last()?;
+        let widest = rows.iter().max_by_key(|row| row.size.w)?;
+        // A pill has no row of its full width.
+        [0, 1].into_iter().find_map(|more| {
+            let w = widest.size.w + more * 2;
+            let shape = Self {
+                rect: Rectangle::from_extremities(
+                    (widest.loc.x - more, first.loc.y),
+                    (widest.loc.x - more + w, last.loc.y + last.size.h),
+                ),
+                radius: (w - first.size.w) / 2,
+            };
+            let fits = |row: &Rectangle<i32, Logical>| {
+                (row.loc.y..row.loc.y + row.size.h).all(|y| {
+                    let inset = shape.inset(y - shape.rect.loc.y);
+                    row.loc.x == shape.rect.loc.x + inset && row.size.w == w - inset * 2
+                })
+            };
+            rows.iter().all(fits).then_some(shape)
+        })
+    }
+}
+
+/// Porcelain: finds the rounded rects that `rects` (not overlapping) make up.
+///
+/// A region has only whole pixels, so drawing it as it is gives jagged corners. `None` if it is of
+/// some other shape.
+pub fn rounded_rects(rects: &[Rectangle<i32, Logical>]) -> Option<Vec<RoundedRect>> {
+    let mut rects = rects.to_vec();
+    rects.sort_by_key(|rect| (rect.loc.y, rect.loc.x));
+    let mut stacks: Vec<Vec<Rectangle<i32, Logical>>> = Vec::new();
+    for rect in rects {
+        let below = stacks.iter_mut().find(|stack| {
+            stack.last().is_some_and(|last| {
+                last.loc.y + last.size.h == rect.loc.y
+                    && last.loc.x < rect.loc.x + rect.size.w
+                    && rect.loc.x < last.loc.x + last.size.w
+            })
+        });
+        match below {
+            Some(stack) => stack.push(rect),
+            None => stacks.push(vec![rect]),
+        }
+    }
+    stacks
+        .iter()
+        .map(|rows| RoundedRect::from_rows(rows))
+        .collect()
 }
 
 impl TransformedRegion {
+    /// Porcelain: the region of only one shape, the shape itself and its corner radius.
+    pub fn only(&self, shape: RoundedRect) -> (Self, Rectangle<f64, Logical>, f64) {
+        let region = Self {
+            rects: Arc::new(vec![shape.rect]),
+            shapes: None,
+            ..*self
+        };
+        let mut rect = shape.rect.to_f64().upscale(self.scale);
+        rect.loc += self.offset;
+        let radius = f64::from(shape.radius) * f64::min(self.scale.x, self.scale.y);
+        (region, rect, radius)
+    }
+
     /// Returns an iterator over the top-left and bottom-right corners of transformed rects.
     pub fn iter(&self) -> impl Iterator<Item = (Point<f64, Logical>, Point<f64, Logical>)> + '_ {
         self.rects.iter().map(|r| {
@@ -203,7 +289,7 @@ mod tests {
     use smithay::utils::{Logical, Point, Rectangle, Size};
     use smithay::wayland::compositor::{RectangleKind, RegionAttributes};
 
-    use super::region_to_non_overlapping_rects;
+    use super::{region_to_non_overlapping_rects, rounded_rects, RoundedRect};
 
     #[allow(clippy::type_complexity)]
     fn check(rects: &[(RectangleKind, (i32, i32, i32, i32))]) -> String {
@@ -277,6 +363,39 @@ mod tests {
             check(&[(Add, (0, 0, 10, 10)), (Add, (10, 0, 20, 10))]),
             @" 0  0 - 20 10"
         );
+    }
+
+    #[test]
+    fn rounded_rects_are_found_in_regions() {
+        let shape = |x, y, w, h, radius| RoundedRect {
+            rect: Rectangle::new((x, y).into(), (w, h).into()),
+            radius,
+        };
+        let rows = |shape: RoundedRect| {
+            (0..shape.rect.size.h).filter_map(move |row| {
+                let inset = shape.inset(row);
+                let w = shape.rect.size.w - inset * 2;
+                (w > 0).then(|| {
+                    let loc = shape.rect.loc + Point::from((inset, row));
+                    Rectangle::new(loc, (w, 1).into())
+                })
+            })
+        };
+
+        // Two side by side, a pill, and a plain rect.
+        let shapes = [
+            shape(0, 0, 138, 60, 16),
+            shape(150, 0, 138, 60, 16),
+            shape(0, 72, 288, 36, 18),
+            shape(0, 120, 50, 20, 0),
+        ];
+        let rects: Vec<_> = shapes.into_iter().flat_map(rows).collect();
+        assert_eq!(rounded_rects(&rects), Some(shapes.to_vec()));
+
+        // Something else.
+        let mut other = rects.clone();
+        other[3].size.w -= 5;
+        assert_eq!(rounded_rects(&other), None);
     }
 
     proptest! {

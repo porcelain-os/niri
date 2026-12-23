@@ -13,6 +13,7 @@ use crate::render_helpers::blur::BlurProgram;
 pub struct Shaders {
     pub border: Option<ShaderProgram>,
     pub shadow: Option<ShaderProgram>,
+    pub window_frame: Option<ShaderProgram>,
     pub clipped_surface: Option<GlesTexProgram>,
     pub postprocess_and_clip: Option<GlesTexProgram>,
     pub resize: Option<ShaderProgram>,
@@ -27,6 +28,7 @@ pub struct Shaders {
 pub enum ProgramType {
     Border,
     Shadow,
+    WindowFrame,
     Resize,
     Close,
     Open,
@@ -85,6 +87,30 @@ impl Shaders {
         })
         .ok();
 
+        let window_frame = ShaderProgram::compile(
+            renderer,
+            concat!(
+                include_str!("window_frame.frag"),
+                include_str!("rounding_alpha.frag")
+            ),
+            &[
+                UniformName::new("window_loc", UniformType::_2f),
+                UniformName::new("window_size", UniformType::_2f),
+                UniformName::new("corner_radius", UniformType::_4f),
+                UniformName::new("shadow_color", UniformType::_4f),
+                UniformName::new("shadow_shape", UniformType::_2f),
+                UniformName::new("edge_strength", UniformType::_3f),
+                UniformName::new("edge_width", UniformType::_1f),
+                UniformName::new("edge_direction", UniformType::_2f),
+                UniformName::new("edge_middle", UniformType::_1f),
+            ],
+            &[],
+        )
+        .map_err(|err| {
+            warn!("error compiling window frame shader: {err:?}");
+        })
+        .ok();
+
         let clipped_surface = renderer
             .compile_custom_texture_shader(
                 concat!(
@@ -119,6 +145,7 @@ impl Shaders {
                     UniformName::new("noise", UniformType::_1f),
                     UniformName::new("saturation", UniformType::_1f),
                     UniformName::new("bg_color", UniformType::_4f),
+                    UniformName::new("hold", UniformType::_3f),
                 ],
             )
             .map_err(|err| {
@@ -151,6 +178,7 @@ impl Shaders {
         Self {
             border,
             shadow,
+            window_frame,
             clipped_surface,
             postprocess_and_clip,
             resize,
@@ -200,6 +228,7 @@ impl Shaders {
         match program {
             ProgramType::Border => self.border.clone(),
             ProgramType::Shadow => self.shadow.clone(),
+            ProgramType::WindowFrame => self.window_frame.clone(),
             ProgramType::Resize => self
                 .custom_resize
                 .borrow()

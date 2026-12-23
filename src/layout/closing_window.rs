@@ -16,6 +16,7 @@ use smithay::wayland::compositor::{Blocker, BlockerState};
 
 use crate::animation::Animation;
 use crate::niri_render_elements;
+use crate::render_helpers::background_effect::{BackgroundEffectElement, LastGlass};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::shader_element::ShaderRenderElement;
 use crate::render_helpers::shaders::{mat3_uniform, ProgramType, Shaders};
@@ -47,6 +48,9 @@ pub struct ClosingWindow {
     /// Position in the workspace.
     pos: Point<f64, Logical>,
 
+    /// Porcelain: the glass behind the window.
+    glass: Option<LastGlass>,
+
     /// How much the texture should be offset.
     buffer_offset: Point<f64, Logical>,
 
@@ -67,6 +71,8 @@ niri_render_elements! {
     ClosingWindowRenderElement => {
         Texture = RelocateRenderElement<RescaleRenderElement<PrimaryGpuTextureRenderElement>>,
         Shader = ShaderRenderElement,
+        // Porcelain
+        Glass = BackgroundEffectElement,
     }
 }
 
@@ -104,6 +110,8 @@ impl ClosingWindow {
         anim: Animation,
     ) -> anyhow::Result<Self> {
         let _span = tracy_client::span!("ClosingWindow::new");
+
+        let glass = snapshot.glass;
 
         let mut render_to_texture = |elements: Vec<E>| -> anyhow::Result<_> {
             let (texture, _sync_point, geo) = render_to_encompassing_texture(
@@ -149,6 +157,7 @@ impl ClosingWindow {
             block_out_from: snapshot.block_out_from,
             geo_size,
             pos,
+            glass,
             buffer_offset,
             buffer_with_blocked_out_bg_offset,
             blocked_out_buffer_offset,
@@ -177,6 +186,28 @@ impl ClosingWindow {
     }
 
     pub fn render(
+        &self,
+        mut ctx: RenderCtx<GlesRenderer>,
+        view_rect: Rectangle<f64, Logical>,
+        scale: Scale<f64>,
+        push: &mut dyn FnMut(ClosingWindowRenderElement),
+    ) {
+        push(self.render_contents(ctx.r(), view_rect, scale));
+
+        // Porcelain: the glass stays the same while it fades out with the window.
+        let alpha = match &self.anim_state {
+            AnimationState::Waiting { .. } => 1.,
+            AnimationState::Animating(anim) => 1. - anim.clamped_value().clamp(0., 1.) as f32,
+        };
+        if let Some(glass) = &self.glass {
+            let mut location = self.pos;
+            location.x -= view_rect.loc.x;
+            let location = location.to_physical_precise_round(scale).to_logical(scale);
+            glass.render(ctx, location, alpha, &mut |elem| push(elem.into()));
+        }
+    }
+
+    fn render_contents(
         &self,
         ctx: RenderCtx<GlesRenderer>,
         view_rect: Rectangle<f64, Logical>,

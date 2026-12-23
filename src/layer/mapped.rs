@@ -22,7 +22,9 @@ use super::ResolvedLayerRules;
 use crate::animation::{Animation, Clock};
 use crate::layout::shadow::Shadow;
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::{BackgroundEffectElement, OffscreenGuard};
+use crate::render_helpers::background_effect::{
+    animate_glass, AnimatedGlass, BackgroundEffectElement, LastGlass, PassGuard,
+};
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
@@ -107,6 +109,8 @@ struct ClosingPopup {
     _buffer: OffscreenBuffer,
     /// The snapshot, relative to the layer surface.
     elem: OffscreenRenderElement,
+    /// The glass behind it.
+    glass: Option<LastGlass>,
 }
 
 niri_render_elements! {
@@ -116,6 +120,7 @@ niri_render_elements! {
         Shadow = ShadowRenderElement,
         BackgroundEffect = BackgroundEffectElement,
         Animated = RelocateRenderElement<RescaleRenderElement<OffscreenRenderElement>>,
+        AnimatedGlass = AnimatedGlass,
     }
 }
 
@@ -143,7 +148,7 @@ impl MappedLayer {
             view_size,
             scale,
             shadow: Shadow::new(shadow_config),
-            blur_config: config.blur,
+            blur_config: config.porcelain.blur(config.blur),
             clock,
             popup_motion: RefCell::new(PopupMotion::default()),
             reduce_motion: config.porcelain.reduce_motion,
@@ -158,7 +163,7 @@ impl MappedLayer {
         shadow_config.merge_with(&self.rules.shadow);
         self.shadow.update_config(shadow_config);
 
-        self.blur_config = config.blur;
+        self.blur_config = config.porcelain.blur(config.blur);
         self.reduce_motion = config.porcelain.reduce_motion;
         self.animations_off = config.animations.off;
     }
@@ -232,7 +237,7 @@ impl MappedLayer {
         let buffer = OffscreenBuffer::default();
         let mut elements = Vec::new();
         {
-            let _offscreen = OffscreenGuard::new();
+            let _offscreen = PassGuard::offscreen();
             self.push_popup(
                 ctx.r(),
                 None,
@@ -251,6 +256,7 @@ impl MappedLayer {
                 anim: self.popup_animation(POPUP_CLOSE_MS),
                 _buffer: buffer,
                 elem,
+                glass: self.last_popup_glass(popup, shown.offset),
             }),
             Err(err) => warn!("error snapshotting a closing popup: {err:?}"),
         }
@@ -292,6 +298,63 @@ impl MappedLayer {
             &mut |elem| push(elem.into()),
         );
 
+        self.push_popup_glass(
+            ctx.as_gles(),
+            ns,
+            popup,
+            location,
+            offset,
+            1.,
+            xray_pos,
+            &mut |elem| push(elem.into()),
+        );
+    }
+
+    /// Porcelain: the glass behind a popup that closed, relative to the layer surface.
+    fn last_popup_glass(
+        &self,
+        popup: &PopupKind,
+        offset: Point<i32, Logical>,
+    ) -> Option<LastGlass> {
+        let PopupKind::Xdg(_) = popup else {
+            return None;
+        };
+        let popup_rules = self.rules.popups;
+        let popup_geo = popup.geometry();
+        let mut effect = popup_rules.background_effect;
+        if effect.xray.is_none() {
+            effect.xray = Some(false);
+        }
+        LastGlass::of_surface(
+            Rectangle::new(offset.to_f64(), popup_geo.size.to_f64()),
+            self.scale,
+            popup.wl_surface(),
+            popup_geo.loc.upscale(-1).to_f64(),
+            self.blur_config,
+            popup_rules.geometry_corner_radius.unwrap_or_default(),
+            effect,
+        )
+    }
+
+    /// Pushes only what is blurred behind a popup.
+    #[allow(clippy::too_many_arguments)]
+    fn push_popup_glass(
+        &self,
+        ctx: RenderCtx<GlesRenderer>,
+        ns: Option<usize>,
+        popup: &PopupKind,
+        location: Point<f64, Logical>,
+        offset: Point<i32, Logical>,
+        alpha: f32,
+        xray_pos: XrayPos,
+        push: &mut dyn FnMut(BackgroundEffectElement),
+    ) {
+        let popup_rules = match popup {
+            PopupKind::Xdg(_) => self.rules.popups,
+            PopupKind::InputMethod(_) => niri_config::ResolvedPopupsRules::default(),
+        };
+        let surface = popup.wl_surface();
+        let popup_geo = popup.geometry();
         let geometry = Rectangle::new(location + offset.to_f64(), popup_geo.size.to_f64());
         let surface_off = popup_geo.loc.upscale(-1).to_f64();
         let surface_anim_scale = Scale::from(1.);
@@ -302,7 +365,7 @@ impl MappedLayer {
         }
         let xray_pos = xray_pos.offset(offset.to_f64());
         background_effect::render_for_tile(
-            ctx.as_gles(),
+            ctx,
             ns,
             geometry,
             self.scale,
@@ -314,8 +377,9 @@ impl MappedLayer {
             popup_rules.geometry_corner_radius.unwrap_or_default(),
             effect,
             false,
+            alpha,
             xray_pos,
-            &mut |elem| push(elem.into()),
+            push,
         );
     }
 
@@ -456,10 +520,11 @@ impl MappedLayer {
             surface,
             surface_off,
             surface_anim_scale,
-            self.blur_config,
+            self.blur_config.large(),
             radius,
             self.rules.background_effect,
             should_block_out,
+            1.,
             xray_pos,
             &mut |elem| push(elem.into()),
         );
@@ -512,7 +577,7 @@ impl MappedLayer {
             let mut gles = ctx.as_gles();
             let mut elements = Vec::new();
             {
-                let _offscreen = OffscreenGuard::new();
+                let _offscreen = PassGuard::offscreen();
                 self.push_popup(
                     gles.r(),
                     ns,
@@ -531,19 +596,28 @@ impl MappedLayer {
                         POPUP_FROM_SCALE
                     };
                     let progress = anim.value();
-                    let elem = elem.with_alpha(anim.clamped_value().clamp(0., 1.) as f32);
+                    let alpha = anim.clamped_value().clamp(0., 1.) as f32;
                     let origin = Self::popup_origin(&popup, offset);
-                    let elem = RescaleRenderElement::from_element(
-                        elem,
-                        origin.to_physical_precise_round(scale),
-                        (from + (1. - from) * progress).max(0.),
-                    );
-                    let elem = RelocateRenderElement::from_element(
-                        elem,
-                        location.to_physical_precise_round(scale),
-                        Relocate::Relative,
-                    );
+                    let origin = origin.to_physical_precise_round(scale);
+                    let zoom = (from + (1. - from) * progress).max(0.);
+                    let shift = location.to_physical_precise_round(scale);
+                    let elem =
+                        RescaleRenderElement::from_element(elem.with_alpha(alpha), origin, zoom);
+                    let elem = RelocateRenderElement::from_element(elem, shift, Relocate::Relative);
                     push(LayerSurfaceRenderElement::Animated(elem));
+
+                    // The glass blurs what is really behind it all the way.
+                    let _pass = PassGuard::only_glass();
+                    self.push_popup_glass(
+                        gles.r(),
+                        ns,
+                        &popup,
+                        Point::default(),
+                        offset,
+                        alpha,
+                        xray_pos,
+                        &mut |elem| push(animate_glass(elem, origin, zoom, shift).into()),
+                    );
                 }
                 Err(err) => {
                     warn!("error rendering an opening popup: {err:?}");
@@ -568,6 +642,11 @@ impl MappedLayer {
                 Relocate::Relative,
             );
             push(LayerSurfaceRenderElement::Animated(elem));
+            if let Some(glass) = &closing.glass {
+                glass.render(ctx.as_gles(), location, alpha, &mut |elem| {
+                    push(elem.into())
+                });
+            }
         }
     }
 }

@@ -50,6 +50,13 @@ impl OpenAnimation {
         self.anim.is_done()
     }
 
+    /// Porcelain: how far the window has grown and how visible it is, for the glass behind it.
+    pub fn zoom_and_alpha(&self) -> (f64, f32) {
+        let zoom = self.from_scale + (1. - self.from_scale) * self.anim.value();
+        let alpha = self.anim.clamped_value().clamp(0., 1.);
+        (zoom.max(0.), alpha as f32)
+    }
+
     // We can't depend on view_rect here, because the result of window opening can be snapshot and
     // then rendered elsewhere.
     pub fn render(
@@ -128,14 +135,12 @@ impl OpenAnimation {
             return Ok((elem.into(), data));
         }
 
-        let elem = elem.with_alpha(clamped_progress as f32 * alpha);
+        let (zoom, visible) = self.zoom_and_alpha();
+        let elem = elem.with_alpha(visible * alpha);
 
         let center = geo_size.to_point().downscale(2.);
-        let elem = RescaleRenderElement::from_element(
-            elem,
-            center.to_physical_precise_round(scale),
-            (self.from_scale + (1. - self.from_scale) * progress).max(0.),
-        );
+        let elem =
+            RescaleRenderElement::from_element(elem, center.to_physical_precise_round(scale), zoom);
 
         let elem = RelocateRenderElement::from_element(
             elem,

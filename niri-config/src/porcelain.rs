@@ -11,7 +11,7 @@
 pub use porcelain_theme as theme;
 
 use crate::animations::Curve;
-use crate::appearance::Color;
+use crate::appearance::{Blur, Color, Hold};
 use crate::utils::{Flag, MergeWith};
 
 /// Porcelain OS appearance settings.
@@ -60,6 +60,22 @@ pub const fn color(color: theme::Color) -> Color {
     Color::new_unpremul(color.r, color.g, color.b, color.a)
 }
 
+impl Blur {
+    /// The glass of windows, the top bar and the dock: clearer in light mode. Menus keep the strong
+    /// blur, so that words behind them don't show through.
+    pub fn large(self) -> Self {
+        if self.hold != Hold::Dark {
+            return self;
+        }
+        Self {
+            offset: theme::glass::LIGHT_BLUR_OFFSET as f64,
+            noise: theme::glass::LIGHT_NOISE,
+            saturation: theme::glass::LIGHT_SATURATION,
+            ..self
+        }
+    }
+}
+
 impl Porcelain {
     /// The desktop's base color to use, from the config's: it follows dark mode if it's
     /// Porcelain's own. It shows before the wallpaper does, so the wrong one would flash at login.
@@ -69,6 +85,20 @@ impl Porcelain {
             color(theme::DARK.desktop_bottom)
         } else {
             configured
+        }
+    }
+
+    /// The glass to use: it keeps text readable in light or dark mode. With Reduce transparency
+    /// there is none.
+    pub fn blur(&self, configured: Blur) -> Blur {
+        Blur {
+            off: configured.off || self.reduce_transparency,
+            hold: if self.dark_mode {
+                Hold::Bright
+            } else {
+                Hold::Dark
+            },
+            ..configured
         }
     }
 

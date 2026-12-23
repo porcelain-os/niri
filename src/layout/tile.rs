@@ -25,7 +25,10 @@ use super::{
 use crate::animation::{Animation, Clock};
 use crate::layout::SizingMode;
 use crate::niri_render_elements;
-use crate::render_helpers::background_effect::{BackgroundEffectElement, OffscreenGuard};
+use crate::render_helpers::background_effect::{
+    animate_glass, AnimatedGlass, BackgroundEffect, BackgroundEffectElement, LastGlass, PassGuard,
+    RenderParams,
+};
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::{ClippedSurfaceRenderElement, RoundedCornerDamage};
 use crate::render_helpers::damage::ExtraDamage;
@@ -35,6 +38,7 @@ use crate::render_helpers::resize::ResizeRenderElement;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::snapshot::RenderSnapshot;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
+use crate::render_helpers::window_frame::{WindowFrame, WindowFrameRenderElement};
 use crate::render_helpers::xray::{Xray, XrayPos};
 use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::utils::transaction::Transaction;
@@ -59,6 +63,22 @@ pub struct Tile<W: LayoutElement> {
 
     /// Porcelain: the compositor-drawn title bar, for windows with server-side decorations.
     title_bar: TitleBar,
+
+    /// Porcelain: the glass behind the title bar and, if it is glass all over, the window: one
+    /// piece, so there is no seam.
+    glass: BackgroundEffect,
+
+    /// Porcelain: what the glass covers, relative to the tile.
+    glass_area: Option<GlassArea>,
+
+    /// Porcelain: the solid color behind a glass window with Reduce transparency.
+    solid_backing: BorderRenderElement,
+
+    /// Porcelain: the soft shadow and the light along the edge.
+    window_frame: WindowFrame,
+
+    /// Porcelain: how strong the shadow is, 0 to 1. See `set_shadow_strength()`.
+    shadow_strength: f64,
 
     /// Porcelain: whether the window uses server-side decorations and so gets a title bar.
     ///
@@ -157,7 +177,20 @@ niri_render_elements! {
         BackgroundEffect = BackgroundEffectElement,
         // Porcelain: compositor-drawn title bar.
         TitleBar = TitleBarRenderElement,
+        // Porcelain: glass behind an animated window, and the shadow and edge light.
+        AnimatedGlass = AnimatedGlass,
+        WindowFrame = WindowFrameRenderElement,
     }
+}
+
+/// Porcelain: what a tile's glass covers.
+#[derive(Debug, Clone, Copy)]
+struct GlassArea {
+    area: Rectangle<f64, Logical>,
+    radius: CornerRadius,
+    effect: niri_config::BackgroundEffect,
+    /// Whether the window is part of it, or only the title bar.
+    with_window: bool,
 }
 
 pub type TileRenderSnapshot =
@@ -256,7 +289,9 @@ impl<W: LayoutElement> Tile<W> {
         // Porcelain: title bar for windows with server-side decorations.
         let has_title_bar = window.has_ssd();
         let mut title_bar = TitleBar::new(clock.clone());
-        title_bar.update_config(options.porcelain, options.blur, options.animations.off);
+        title_bar.update_config(options.porcelain, options.animations.off);
+        let mut glass = BackgroundEffect::new();
+        glass.update_config(options.blur.large());
 
         Self {
             window,
@@ -264,6 +299,11 @@ impl<W: LayoutElement> Tile<W> {
             focus_ring: FocusRing::new(focus_ring_config),
             shadow: Shadow::new(shadow_config),
             title_bar,
+            glass,
+            glass_area: None,
+            solid_backing: BorderRenderElement::empty(),
+            window_frame: WindowFrame::new(),
+            shadow_strength: 1.,
             has_title_bar,
             sizing_mode,
             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.]),
@@ -327,11 +367,9 @@ impl<W: LayoutElement> Tile<W> {
         self.shadow.update_config(shadow_config);
 
         // Porcelain: light/dark mode, Reduce transparency and blur settings.
-        self.title_bar.update_config(
-            self.options.porcelain,
-            self.options.blur,
-            self.options.animations.off,
-        );
+        self.title_bar
+            .update_config(self.options.porcelain, self.options.animations.off);
+        self.glass.update_config(self.options.blur.large());
 
         self.window.update_config(self.options.blur);
     }
@@ -340,6 +378,7 @@ impl<W: LayoutElement> Tile<W> {
         self.border.update_shaders();
         self.focus_ring.update_shaders();
         self.shadow.update_shaders();
+        self.window_frame.update_shaders();
     }
 
     pub fn update_window(&mut self) {
@@ -715,8 +754,95 @@ impl<W: LayoutElement> Tile<W> {
                 radius,
                 self.scale,
                 self.window.title_bar_controls(),
+                self.window.glass().is_some(),
             );
         }
+
+        self.update_glass(1. - expanded_progress as f32);
+    }
+
+    /// Porcelain: updates the glass, the shadow and the edge light for the current size.
+    ///
+    /// `frame_alpha` is how visible the shadow and the edge light are.
+    fn update_glass(&mut self, frame_alpha: f32) {
+        let radius = self
+            .window
+            .geometry_corner_radius()
+            .scaled_by(1. - self.corner_progress() as f32);
+        let window = Rectangle::new(self.window_loc(), self.animated_window_size());
+        let bar_height = self.title_bar_height();
+        let window_glass = self.window.glass();
+
+        self.glass_area = match (window_glass, bar_height) {
+            (None, None) => None,
+            (Some(effect), bar_height) => {
+                let mut area = window;
+                let bar_height = bar_height.unwrap_or(0.);
+                area.loc.y -= bar_height;
+                area.size.h += bar_height;
+                Some(GlassArea {
+                    area,
+                    radius,
+                    effect,
+                    with_window: true,
+                })
+            }
+            (None, Some(bar_height)) => Some(GlassArea {
+                area: Rectangle::new(
+                    window.loc - Point::from((0., bar_height)),
+                    Size::from((window.size.w, bar_height)),
+                ),
+                radius: CornerRadius {
+                    bottom_left: 0.,
+                    bottom_right: 0.,
+                    ..radius
+                },
+                effect: niri_config::BackgroundEffect {
+                    blur: Some(true),
+                    xray: Some(false),
+                    noise: None,
+                    saturation: None,
+                },
+                with_window: false,
+            }),
+        };
+        if let Some(glass) = &self.glass_area {
+            self.glass
+                .update_render_elements(glass.radius, glass.effect, false);
+
+            if self.options.porcelain.reduce_transparency && glass.with_window {
+                let size = glass.area.size;
+                let color = title_bar::solid_color(self.options.porcelain);
+                self.solid_backing.update(
+                    size,
+                    Rectangle::from_size(size),
+                    GradientInterpolation::default(),
+                    color,
+                    color,
+                    0.,
+                    Rectangle::from_size(size),
+                    0.,
+                    glass.radius.fit_to(size.w as f32, size.h as f32),
+                    self.scale as f32,
+                    1.,
+                );
+            }
+        }
+
+        self.window_frame.update(
+            self.animated_tile_size(),
+            radius,
+            self.scale,
+            self.options.porcelain.dark_mode,
+            self.shadow_strength,
+            frame_alpha,
+        );
+    }
+
+    /// Porcelain: how strong the shadow is, 0 to 1. Weaker under a window that covers this one, so
+    /// the shadows of stacked windows don't add up to a black rim.
+    pub fn set_shadow_strength(&mut self, strength: f64) {
+        self.shadow_strength = strength;
     }
 
     pub fn scale(&self) -> f64 {
@@ -1408,9 +1534,6 @@ impl<W: LayoutElement> Tile<W> {
         let bob_offset = self.bob_offset();
         let location = location + bob_offset;
         xray_pos = xray_pos.offset(bob_offset);
-        // Porcelain: the title bar's backdrop position, relative to the tile.
-        let tile_xray_pos = xray_pos;
-
         let window_loc = self.window_loc();
         let window_size = self.window_size();
         let animated_window_size = self.animated_window_size();
@@ -1437,6 +1560,13 @@ impl<W: LayoutElement> Tile<W> {
             xray_pos,
             &mut |elem| push(elem.into()),
         );
+
+        // Porcelain: the shadow and the edge light.
+        if self.options.layout.floating_by_default && fullscreen_progress == 0. {
+            if let Some(elem) = self.window_frame.render(location) {
+                push(elem.into());
+            }
+        }
 
         // If we're resizing, try to render a shader, or a fallback.
         let mut pushed_resize = false;
@@ -1606,7 +1736,6 @@ impl<W: LayoutElement> Tile<W> {
                 location + bar_loc,
                 title.as_deref(),
                 self.scale,
-                tile_xray_pos.offset(bar_loc),
                 &mut |elem| push(elem.into()),
             );
         }
@@ -1674,16 +1803,92 @@ impl<W: LayoutElement> Tile<W> {
                 .render(ctx.renderer, location, &mut |elem| push(elem.into()));
         }
 
-        let surface_anim_scale = animated_window_size / window_size;
-        self.window.render_background_effect(
+        // Porcelain: a glass window is solid with Reduce transparency.
+        if self.options.porcelain.reduce_transparency {
+            if let Some(glass) = self.glass_area.filter(|glass| glass.with_window) {
+                let location = location + glass.area.loc;
+                push(self.solid_backing.clone().with_location(location).into());
+            }
+        }
+
+        self.render_glass(
             ctx.as_gles(),
-            area,
+            location,
+            1.,
+            xray_pos.offset(window_loc.upscale(-1.)),
+            &mut |elem| push(elem.into()),
+        );
+    }
+
+    /// Porcelain: draws only what is blurred behind the tile, with the tile at `location`.
+    fn render_glass(
+        &self,
+        mut ctx: RenderCtx<GlesRenderer>,
+        location: Point<f64, Logical>,
+        alpha: f32,
+        xray_pos: XrayPos,
+        push: &mut dyn FnMut(BackgroundEffectElement),
+    ) {
+        if let Some(glass) = &self.glass_area {
+            let mut geometry = glass.area;
+            geometry.loc += location;
+            let params = RenderParams {
+                geometry,
+                subregion: None,
+                clip: Some((geometry, glass.radius)),
+                scale: self.scale,
+                alpha,
+            };
+            let xray_pos = xray_pos.offset(glass.area.loc);
+            self.glass.render(ctx.r(), None, params, xray_pos, push);
+            if glass.with_window {
+                return;
+            }
+        }
+
+        let fullscreen_progress = self.fullscreen_progress();
+        let clip_to_geometry =
+            fullscreen_progress < 1. && self.window.rules().clip_to_geometry == Some(true);
+        let window_loc = self.window_loc();
+        let animated_window_size = self.animated_window_size();
+        self.window.render_background_effect(
+            ctx,
+            Rectangle::new(location + window_loc, animated_window_size),
             self.scale,
             clip_to_geometry,
-            surface_anim_scale,
-            radius,
+            animated_window_size / self.window_size(),
+            self.window_corner_radius()
+                .scaled_by(1. - self.corner_progress() as f32),
+            alpha,
+            xray_pos.offset(window_loc),
+            push,
+        );
+    }
+
+    /// Porcelain: draws the glass behind a tile whose other parts were drawn offscreen, so that it
+    /// blurs what is really behind it all through the animation.
+    #[allow(clippy::too_many_arguments)]
+    fn render_animated_glass(
+        &self,
+        ctx: RenderCtx<GlesRenderer>,
+        location: Point<f64, Logical>,
+        alpha: f32,
+        origin: Point<f64, Logical>,
+        zoom: f64,
+        shift: Point<f64, Logical>,
+        xray_pos: XrayPos,
+        push: &mut dyn FnMut(AnimatedGlass),
+    ) {
+        let scale = Scale::from(self.scale);
+        let origin = origin.to_physical_precise_round(scale);
+        let shift = shift.to_physical_precise_round(scale);
+        let _pass = PassGuard::only_glass();
+        self.render_glass(
+            ctx,
+            location + self.bob_offset(),
+            alpha,
             xray_pos,
-            &mut |elem| push(elem.into()),
+            &mut |elem| push(animate_glass(elem, origin, zoom, shift)),
         );
     }
 
@@ -1711,7 +1916,7 @@ impl<W: LayoutElement> Tile<W> {
         if let Some(minimize) = &self.minimize_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
-            let offscreen = OffscreenGuard::new();
+            let offscreen = PassGuard::offscreen();
             self.render_inner(
                 ctx.r(),
                 Point::new(0., 0.),
@@ -1751,6 +1956,16 @@ impl<W: LayoutElement> Tile<W> {
                     );
                     self.window().set_offscreen_data(Some(data));
                     push(OpeningWindowRenderElement::Offscreen(elem).into());
+                    self.render_animated_glass(
+                        ctx.r(),
+                        location,
+                        tile_alpha * (1. - clamped as f32),
+                        center,
+                        zoom.max(0.),
+                        shift,
+                        xray_pos,
+                        &mut |elem| push(elem.into()),
+                    );
                     pushed = true;
                 }
                 Err(err) => {
@@ -1760,8 +1975,7 @@ impl<W: LayoutElement> Tile<W> {
         } else if let Some(open) = &self.open_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
-            // Porcelain: glass blurs the wallpaper while rendered offscreen.
-            let offscreen = OffscreenGuard::new();
+            let offscreen = PassGuard::offscreen();
             self.render_inner(
                 ctx.r(),
                 Point::new(0., 0.),
@@ -1781,6 +1995,17 @@ impl<W: LayoutElement> Tile<W> {
                 Ok((elem, data)) => {
                     self.window().set_offscreen_data(Some(data));
                     push(elem.into());
+                    let (zoom, alpha) = open.zoom_and_alpha();
+                    self.render_animated_glass(
+                        ctx.r(),
+                        Point::new(0., 0.),
+                        alpha * tile_alpha,
+                        self.animated_tile_size().to_point().downscale(2.),
+                        zoom,
+                        location,
+                        xray_pos,
+                        &mut |elem| push(elem.into()),
+                    );
                     pushed = true;
                 }
                 Err(err) => {
@@ -1790,7 +2015,7 @@ impl<W: LayoutElement> Tile<W> {
         } else if let Some(alpha) = &self.alpha_animation {
             let mut ctx = ctx.as_gles();
             let mut elements = Vec::new();
-            let offscreen = OffscreenGuard::new();
+            let offscreen = PassGuard::offscreen();
             self.render_inner(
                 ctx.r(),
                 Point::new(0., 0.),
@@ -1806,6 +2031,16 @@ impl<W: LayoutElement> Tile<W> {
 
                     self.window().set_offscreen_data(Some(data));
                     push(elem.into());
+                    self.render_animated_glass(
+                        ctx.r(),
+                        location,
+                        tile_alpha,
+                        location,
+                        1.,
+                        Point::new(0., 0.),
+                        xray_pos,
+                        &mut |elem| push(elem.into()),
+                    );
                     pushed = true;
                 }
                 Err(err) => {
@@ -1843,9 +2078,9 @@ impl<W: LayoutElement> Tile<W> {
     ) -> TileRenderSnapshot {
         let _span = tracy_client::span!("Tile::render_snapshot");
 
-        // Porcelain: the snapshot is drawn from a texture (closing animation), so its glass
-        // blurs the wallpaper, like an opening window's.
-        let _offscreen = OffscreenGuard::new();
+        // Porcelain: the snapshot is drawn from a texture (closing animation). Its glass isn't part
+        // of it, but fades out with it.
+        let _offscreen = PassGuard::offscreen();
 
         let mut contents = Vec::new();
         self.render(
@@ -1947,11 +2182,27 @@ impl<W: LayoutElement> Tile<W> {
             contents_with_blocked_out_bg,
             blocked_out_contents,
             block_out_from: self.window.rules().block_out_from,
+            glass: self.last_glass(),
             size: self.animated_tile_size(),
             texture: Default::default(),
             texture_with_blocked_out_bg: Default::default(),
             blocked_out_texture: Default::default(),
         }
+    }
+
+    /// Porcelain: the glass to fade out once the window is gone.
+    fn last_glass(&self) -> Option<LastGlass> {
+        let glass = self.glass_area?;
+        let xray = glass.effect.xray != Some(false);
+        (!xray && !self.options.porcelain.reduce_transparency).then(|| {
+            LastGlass::new(
+                self.options.blur.large(),
+                glass.effect,
+                glass.area,
+                glass.radius,
+                self.scale,
+            )
+        })
     }
 
     pub fn take_unmap_snapshot(&mut self) -> Option<TileRenderSnapshot> {

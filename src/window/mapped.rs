@@ -22,6 +22,7 @@ use smithay::wayland::shell::xdg::{
 use wayland_backend::server::Credentials;
 
 use super::{ResolvedWindowRules, WindowRef};
+use crate::handlers::background_effect::get_cached_blur_region;
 use crate::handlers::KdeDecorationsModeState;
 use crate::layout::title_bar::ControlsState;
 use crate::layout::{
@@ -302,7 +303,7 @@ impl Mapped {
             is_window_cast_target: false,
             ignore_opacity_window_rule: false,
             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
-            blur_config: config.blur,
+            blur_config: config.porcelain.blur(config.blur),
             animate_next_configure: false,
             animate_serials: Vec::new(),
             animation_snapshot: None,
@@ -446,6 +447,7 @@ impl Mapped {
             contents_with_blocked_out_bg: None,
             blocked_out_contents,
             block_out_from: self.rules().block_out_from,
+            glass: None,
             size,
             texture: Default::default(),
             texture_with_blocked_out_bg: Default::default(),
@@ -754,10 +756,31 @@ impl LayoutElement for Mapped {
                 popup_rules.geometry_corner_radius.unwrap_or_default(),
                 effect,
                 false,
+                1.,
                 xray_pos,
                 &mut |elem| push(elem.into()),
             );
         }
+    }
+
+    fn glass(&self) -> Option<niri_config::BackgroundEffect> {
+        let effect = self.rules.background_effect;
+        if effect.xray != Some(false) {
+            return None;
+        }
+
+        let geometry = self.window.geometry();
+        let region = with_states(self.toplevel().wl_surface(), get_cached_blur_region);
+        let covers = match region {
+            Some(rects) => {
+                effect.blur != Some(false) && rects.iter().any(|rect| rect.contains_rect(geometry))
+            }
+            None => effect.blur == Some(true),
+        };
+        covers.then_some(niri_config::BackgroundEffect {
+            blur: Some(true),
+            ..effect
+        })
     }
 
     fn render_background_effect(
@@ -768,6 +791,7 @@ impl LayoutElement for Mapped {
         clip_to_geometry: bool,
         surface_anim_scale: Scale<f64>,
         radius: CornerRadius,
+        alpha: f32,
         xray_pos: XrayPos,
         push: &mut dyn FnMut(BackgroundEffectElement),
     ) {
@@ -781,10 +805,11 @@ impl LayoutElement for Mapped {
             self.toplevel().wl_surface(),
             self.buf_loc().to_f64(),
             surface_anim_scale,
-            self.blur_config,
+            self.blur_config.large(),
             radius,
             self.rules.background_effect,
             should_block_out,
+            alpha,
             xray_pos,
             push,
         );

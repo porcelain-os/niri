@@ -1014,6 +1014,19 @@ pub struct Blur {
     pub offset: f64,
     pub noise: f64,
     pub saturation: f64,
+    /// Porcelain: how to keep text on the glass readable. Set by the `porcelain {}` settings.
+    pub hold: Hold,
+}
+
+/// Porcelain: what glass holds back of the background behind it, so text on it stays readable.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    #[default]
+    Nothing,
+    /// Light mode: dark backgrounds.
+    Dark,
+    /// Dark mode: bright backgrounds.
+    Bright,
 }
 
 impl Default for Blur {
@@ -1024,6 +1037,7 @@ impl Default for Blur {
             offset: 3.,
             noise: 0.02,
             saturation: 1.5,
+            hold: Hold::Nothing,
         }
     }
 }

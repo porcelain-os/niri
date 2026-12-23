@@ -11,7 +11,7 @@ use smithay::wayland::compositor::{
 };
 
 use crate::niri::State;
-use crate::utils::region::region_to_non_overlapping_rects;
+use crate::utils::region::{region_to_non_overlapping_rects, rounded_rects, RoundedRect};
 
 /// Per-surface cache for processed blur region (non-overlapping rects).
 #[derive(Default)]
@@ -29,6 +29,8 @@ struct CachedBlurRegionInner {
     ///
     /// `None` means there's no blur region.
     rects: Option<Arc<Vec<Rectangle<i32, Logical>>>>,
+    /// Porcelain: the rounded rects that they make up.
+    shapes: Option<Arc<Vec<RoundedRect>>>,
 }
 
 /// Gets the cached blur region for a surface, lazily recomputing if dirty.
@@ -44,6 +46,14 @@ pub fn get_cached_blur_region(states: &SurfaceData) -> Option<Arc<Vec<Rectangle<
     }
 
     guard.rects.clone()
+}
+
+/// Porcelain: gets the rounded rects that a surface's blur region is made of, if it is.
+pub fn get_cached_blur_shapes(states: &SurfaceData) -> Option<Arc<Vec<RoundedRect>>> {
+    get_cached_blur_region(states)?;
+    let cache = states.data_map.get::<CachedBlurRegionUserData>()?;
+    let shapes = cache.0.lock().unwrap().shapes.clone();
+    shapes
 }
 
 fn recompute_blur_region(states: &SurfaceData, inner: &mut CachedBlurRegionInner) {
@@ -63,6 +73,7 @@ fn recompute_blur_region(states: &SurfaceData, inner: &mut CachedBlurRegionInner
         let mut guard = cached.get::<BackgroundEffectSurfaceCachedState>();
         if let Some(region) = &guard.current().blur_region {
             region_to_non_overlapping_rects(region, rects);
+            inner.shapes = rounded_rects(rects).map(Arc::new);
         } else {
             inner.rects = None;
         }
