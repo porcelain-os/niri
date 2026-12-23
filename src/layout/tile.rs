@@ -1,4 +1,5 @@
 use core::f64;
+use std::cmp::min;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -107,9 +108,9 @@ pub struct Tile<W: LayoutElement> {
     /// The animation of a tile visually moving vertically.
     move_y_animation: Option<MoveAnimation>,
 
-    /// Porcelain: the move animations wait at their start until the window starts resizing, or
-    /// until this time, whichever comes first (see [`Self::move_with_next_resize`]).
-    move_waits_for_resize: Option<Duration>,
+    /// Porcelain: a move that waits for the window to resize (see
+    /// [`Self::move_with_next_resize`]).
+    waiting_move: Option<WaitingMove>,
 
     /// The animation of the tile's opacity.
     pub(super) alpha_animation: Option<AlphaAnimation>,
@@ -179,15 +180,37 @@ struct ResizeAnimation {
     expanded_progress: Option<Animation>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct MoveAnimation {
     anim: Animation,
     from: f64,
 }
 
-/// Porcelain: how long a maximize or unmaximize waits for the app to start resizing before its
-/// glide starts anyway (an app that doesn't change size, or is slow to answer).
-const MOVE_WAIT_FOR_RESIZE: Duration = Duration::from_millis(100); // not a design value
+/// Porcelain: a move that starts once the window resizes.
+#[derive(Debug, Clone, Copy)]
+struct WaitingMove {
+    /// When it starts even if the window hasn't resized.
+    until: Duration,
+    /// From the new place back to the one the window is still in (or still moving to).
+    back: Point<f64, Logical>,
+}
+
+/// Porcelain: what a tile was in the middle of when it was given a new place.
+#[derive(Debug)]
+pub struct OngoingMove {
+    x: Option<MoveAnimation>,
+    y: Option<MoveAnimation>,
+    waiting: Option<WaitingMove>,
+}
+
+/// Porcelain: how long a maximize or unmaximize waits for the app to redraw at its new size before
+/// the glide starts anyway. Only an app that hangs takes this long: gliding without it would move
+/// the window at its old size, then stretch it.
+const MOVE_WAIT_FOR_RESIZE: Duration = Duration::from_millis(1000); // not a design value
+
+/// Porcelain: how long that wait goes on once the app has answered without changing its size (it
+/// can't, or it will in its next frame).
+const MOVE_WAIT_AFTER_ANSWER: Duration = Duration::from_millis(100); // not a design value
 
 /// Porcelain: minimizing shrinks the window toward the dock (the bottom centre of the screen
 /// until there is one) while it fades out; restoring plays it backwards.
@@ -253,7 +276,7 @@ impl<W: LayoutElement> Tile<W> {
             resize_animation: None,
             move_x_animation: None,
             move_y_animation: None,
-            move_waits_for_resize: None,
+            waiting_move: None,
             alpha_animation: None,
             minimize_animation: None,
             interactive_move_offset: Point::from((0., 0.)),
@@ -458,6 +481,13 @@ impl<W: LayoutElement> Tile<W> {
             }
         }
 
+        // Porcelain: the app went maximized (or back) but kept its size: don't wait much longer.
+        if self.sizing_mode != prev_sizing_mode {
+            if let Some(waiting) = &mut self.waiting_move {
+                waiting.until = min(waiting.until, self.clock.now() + MOVE_WAIT_AFTER_ANSWER);
+            }
+        }
+
         let round_max1 = |logical| round_logical_in_physical_max1(self.scale, logical);
 
         let rules = self.window.rules();
@@ -501,8 +531,8 @@ impl<W: LayoutElement> Tile<W> {
 
         // Porcelain: the app took too long to resize; glide anyway.
         if self
-            .move_waits_for_resize
-            .is_some_and(|until| until <= self.clock.now())
+            .waiting_move
+            .is_some_and(|waiting| waiting.until <= self.clock.now())
         {
             self.start_waiting_move();
         }
@@ -580,6 +610,7 @@ impl<W: LayoutElement> Tile<W> {
             || self.resize_animation.is_some()
             || self.move_x_animation.is_some()
             || self.move_y_animation.is_some()
+            || self.waiting_move.is_some()
             || self
                 .alpha_animation
                 .as_ref()
@@ -695,14 +726,16 @@ impl<W: LayoutElement> Tile<W> {
     pub fn render_offset(&self) -> Point<f64, Logical> {
         let mut offset = Point::from((0., 0.));
 
-        // Porcelain: a move waiting for the window to resize holds at its start.
-        let waiting = self.move_waits_for_resize.is_some();
-        let value = |anim: &Animation| if waiting { 1. } else { anim.value() };
         if let Some(move_) = &self.move_x_animation {
-            offset.x += move_.from * value(&move_.anim);
+            offset.x += move_.from * move_.anim.value();
         }
         if let Some(move_) = &self.move_y_animation {
-            offset.y += move_.from * value(&move_.anim);
+            offset.y += move_.from * move_.anim.value();
+        }
+
+        // Porcelain
+        if let Some(waiting) = &self.waiting_move {
+            offset += waiting.back;
         }
 
         offset += self.interactive_move_offset;
@@ -743,6 +776,12 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn animate_move_x_from_with_config(&mut self, from: f64, config: niri_config::Animation) {
+        // Porcelain: a waiting move will start from wherever the window is drawn.
+        if let Some(waiting) = &mut self.waiting_move {
+            waiting.back.x += from;
+            return;
+        }
+
         let current_offset = self.render_offset().x;
 
         // Preserve the previous config if ongoing.
@@ -762,6 +801,12 @@ impl<W: LayoutElement> Tile<W> {
     }
 
     pub fn animate_move_y_from_with_config(&mut self, from: f64, config: niri_config::Animation) {
+        // Porcelain: a waiting move will start from wherever the window is drawn.
+        if let Some(waiting) = &mut self.waiting_move {
+            waiting.back.y += from;
+            return;
+        }
+
         let current_offset = self.render_offset().y;
 
         // Preserve the previous config if ongoing.
@@ -790,37 +835,45 @@ impl<W: LayoutElement> Tile<W> {
     pub fn stop_move_animations(&mut self) {
         self.move_x_animation = None;
         self.move_y_animation = None;
-        self.move_waits_for_resize = None;
+        self.waiting_move = None;
     }
 
-    /// Porcelain: makes the move animation just started wait for the window's next resize, so the
-    /// window glides and changes size together.
+    /// Porcelain: the move the tile is in the middle of.
+    pub fn ongoing_move(&self) -> OngoingMove {
+        OngoingMove {
+            x: self.move_x_animation.clone(),
+            y: self.move_y_animation.clone(),
+            waiting: self.waiting_move,
+        }
+    }
+
+    /// Porcelain: the tile's place just changed; the window glides there once it resizes, so that
+    /// it moves and changes size together.
     ///
-    /// For maximize and unmaximize: the window moves at once, but the app redraws at its new size
-    /// a frame or more later, so without waiting the window would first slide at its old size and
-    /// its far edges would move one way, then back.
-    pub fn move_with_next_resize(&mut self) {
-        let moving = [&self.move_x_animation, &self.move_y_animation]
-            .into_iter()
-            .flatten()
-            .any(|move_| !move_.anim.is_done());
-        if !moving {
-            return;
-        }
-        self.move_waits_for_resize = Some(self.clock.now() + MOVE_WAIT_FOR_RESIZE);
+    /// For maximize and unmaximize: the place changes at once, but the app redraws at its new size
+    /// a frame, or many, later. If the window moved first, its far edges would go one way, then
+    /// back. Until then it goes on with what it was doing: usually nothing, or the rest of the
+    /// `ongoing` move.
+    ///
+    /// `back` is from the new place to the previous one.
+    pub fn move_with_next_resize(&mut self, ongoing: OngoingMove, back: Point<f64, Logical>) {
+        let back = back + ongoing.waiting.map_or(Point::default(), |w| w.back);
+        self.move_x_animation = ongoing.x;
+        self.move_y_animation = ongoing.y;
+        self.waiting_move = Some(WaitingMove {
+            until: self.clock.now() + MOVE_WAIT_FOR_RESIZE,
+            back,
+        });
     }
 
-    /// Porcelain: starts the move animation that waited for a resize, from its beginning.
+    /// Porcelain: starts the move that waited for a resize, from where the window is drawn.
     fn start_waiting_move(&mut self) {
-        if self.move_waits_for_resize.take().is_none() {
+        if self.waiting_move.is_none() {
             return;
         }
-        for move_ in [&mut self.move_x_animation, &mut self.move_y_animation]
-            .into_iter()
-            .flatten()
-        {
-            move_.anim = move_.anim.restarted(1., 0., 0.);
-        }
+        let from = self.render_offset() - self.interactive_move_offset;
+        self.stop_move_animations();
+        self.animate_move_from(from);
     }
 
     pub fn animate_alpha(&mut self, from: f64, to: f64, config: niri_config::Animation) {

@@ -43,11 +43,23 @@ upstream.
   a maximized window. Code: `recompute_logical_pos` and `pos_area` in
   `src/layout/floating.rs`, tests in `src/tests/porcelain_reach.rs`.
 - Maximize, unmaximize and fullscreen glide in one piece: the window's move
-  waits until the app redraws at its new size (at most 100 ms), then position
-  and size animate together, so no edge moves one way and then back. Windows
-  moved by the bar and the dock giving up or taking back their space glide
-  too. `src/tests/porcelain_jitter.rs` measures every frame; run its ignored
-  test with `--nocapture` to print them.
+  waits until the app redraws at its new size, then position and size animate
+  together, so no edge moves one way and then back. A slow app starts later,
+  not in two parts (only one that hangs for a second moves without it).
+  Unmaximizing in the middle turns around from where the window is. A
+  maximized window gets the whole output right away, not first the space
+  between the bar and the dock, so the app redraws once. Windows moved by the
+  bar and the dock giving up or taking back their space glide too.
+  `src/tests/porcelain_jitter.rs` measures every frame; run its ignored test
+  with `--nocapture` to print them.
+- Dragging an edge moves only that edge. A top edge stops below the top bar.
+- Maximized windows are in niri's tiled layout, but stack like any window: a
+  focused one is in front of all others except its own dialogs, a window that
+  is opened or brought back comes in front of it alone, and it gets the focus
+  back when that window closes or is minimized. Several maximized windows lie
+  over each other instead of side by side. Code: `update_stacking` in
+  `src/layout/workspace.rs` and `stacked_x` in `src/layout/scrolling.rs`,
+  tests in `src/tests/porcelain_stacking.rs`.
 - Glass doesn't flicker when windows open or close: while a window is drawn
   offscreen for the animation, its blur uses the blurred wallpaper (xray). It keeps the window's top
   corners. Drag moves the window, double-click maximizes, and the buttons act

@@ -22,7 +22,7 @@ use super::scrolling::{
     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
 };
 use super::shadow::Shadow;
-use super::tile::{Tile, TileRenderSnapshot};
+use super::tile::{OngoingMove, Tile, TileRenderSnapshot};
 use super::{
     ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
     RemovedTile, SizeFrac,
@@ -716,6 +716,8 @@ impl<W: LayoutElement> Workspace<W> {
                 }
             }
         }
+
+        self.update_stacking();
     }
 
     pub fn add_tile_to_column(
@@ -746,11 +748,52 @@ impl<W: LayoutElement> Workspace<W> {
         }
     }
 
+    /// Porcelain: the maximized or fullscreen window that floating windows can be behind of.
+    fn covering_window(&self) -> Option<&W> {
+        if !self.options.layout.floating_by_default {
+            return None;
+        }
+        self.scrolling.covering_window()
+    }
+
+    /// Porcelain: stacks the floating windows and the maximized (or fullscreen) one.
+    ///
+    /// Maximized windows live in the tiled layout, which is drawn below the floating windows. To
+    /// the user they are all just windows, so: a focused maximized window is in front of the
+    /// others, and a floating window that gets the focus comes in front of it, alone.
+    fn update_stacking(&mut self) {
+        let covering = if self.options.layout.floating_by_default {
+            self.scrolling.covering_window()
+        } else {
+            None
+        };
+        match (covering, self.floating_is_active) {
+            (None, _) => self.floating.put_in_front(),
+            (Some(window), FloatingActive::No) => self.floating.put_behind(window),
+            (Some(_), FloatingActive::NoButRaised) => (),
+            (Some(_), FloatingActive::Yes) => self.floating.put_active_in_front(),
+        }
+    }
+
+    /// Porcelain: moves the focus to the maximized window if it covers the active floating one.
+    fn focus_covering_window(&mut self) {
+        let covered = |win: &W| self.floating.is_behind(win.id());
+        if self.floating_is_active.get()
+            && self.covering_window().is_some()
+            && self.floating.active_window().is_none_or(covered)
+        {
+            self.floating_is_active = FloatingActive::No;
+        }
+    }
+
     fn update_focus_floating_tiling_after_removing(&mut self, removed_from_floating: bool) {
         if removed_from_floating {
             if self.floating.is_empty() {
                 self.floating_is_active = FloatingActive::No;
             }
+            // Porcelain: with the last window in front of the maximized one gone, focus the
+            // maximized one, not a window hidden behind it.
+            self.focus_covering_window();
         } else {
             // Scrolling should remain focused if both are empty.
             if self.scrolling.is_empty() && !self.floating.is_empty() {
@@ -1282,6 +1325,7 @@ impl<W: LayoutElement> Workspace<W> {
     }
 
     pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) {
+        let from = self.place(window);
         let mut restore_to_floating = false;
         if self.floating.has_window(window) {
             if is_fullscreen {
@@ -1312,7 +1356,7 @@ impl<W: LayoutElement> Workspace<W> {
                     // Unfullscreen and float in one call so it has a chance to notice and request a
                     // (0, 0) size, rather than the scrolling column size.
                     self.toggle_window_floating(Some(window));
-                    self.move_with_next_resize(window);
+                    self.move_with_next_resize(window, from);
                     return;
                 }
             }
@@ -1338,8 +1382,10 @@ impl<W: LayoutElement> Workspace<W> {
         }
 
         if restore_to_floating {
-            self.move_with_next_resize(window);
+            self.move_with_next_resize(window, from);
         }
+
+        self.update_stacking();
     }
 
     pub fn toggle_fullscreen(&mut self, window: &W::Id) {
@@ -1352,6 +1398,7 @@ impl<W: LayoutElement> Workspace<W> {
     }
 
     pub fn set_maximized(&mut self, window: &W::Id, maximize: bool) {
+        let from = self.place(window);
         let mut restore_to_floating = false;
         if self.floating.has_window(window) {
             if maximize {
@@ -1377,7 +1424,7 @@ impl<W: LayoutElement> Workspace<W> {
                 // Unmaximize and float in one call so it has a chance to notice and request a
                 // (0, 0) size, rather than the scrolling column size.
                 self.toggle_window_floating(Some(window));
-                self.move_with_next_resize(window);
+                self.move_with_next_resize(window, from);
                 return;
             }
         }
@@ -1402,15 +1449,28 @@ impl<W: LayoutElement> Workspace<W> {
         }
 
         if restore_to_floating {
-            self.move_with_next_resize(window);
+            self.move_with_next_resize(window, from);
         }
+
+        self.update_stacking();
+    }
+
+    /// Porcelain: where a window is, without its move animation, and that animation.
+    fn place(&mut self, window: &W::Id) -> (Point<f64, Logical>, OngoingMove) {
+        let (tile, pos) = self
+            .tiles_with_render_positions_mut(false)
+            .find(|(tile, _)| tile.window().id() == window)
+            .unwrap();
+        (pos - tile.render_offset(), tile.ongoing_move())
     }
 
     /// Porcelain: a floating window going maximized or fullscreen, or back, glides to its new
-    /// place together with its resize, not ahead of it.
-    fn move_with_next_resize(&mut self, window: &W::Id) {
+    /// place together with its resize, not ahead of it. `from` is its [`Self::place`] before.
+    fn move_with_next_resize(&mut self, window: &W::Id, from: (Point<f64, Logical>, OngoingMove)) {
+        let (old, ongoing) = from;
+        let (new, _) = self.place(window);
         if let Some(tile) = self.tiles_mut().find(|tile| tile.window().id() == window) {
-            tile.move_with_next_resize();
+            tile.move_with_next_resize(ongoing, old - new);
         }
     }
 
@@ -1487,6 +1547,8 @@ impl<W: LayoutElement> Workspace<W> {
             .unwrap();
 
         tile.animate_move_from(render_pos - new_render_pos);
+
+        self.update_stacking();
     }
 
     /// Porcelain: minimizes a window.
@@ -1495,8 +1557,9 @@ impl<W: LayoutElement> Workspace<W> {
     /// window floats first, so it comes back as a normal floating window.
     pub fn minimize_window(&mut self, id: &W::Id) {
         if !self.floating.has_window(id) {
+            let from = self.place(id);
             self.toggle_window_floating(Some(id));
-            self.move_with_next_resize(id);
+            self.move_with_next_resize(id, from);
         }
 
         self.floating.minimize_window(id);
@@ -1505,6 +1568,8 @@ impl<W: LayoutElement> Workspace<W> {
         if self.floating.active_window().is_none() {
             self.floating_is_active = FloatingActive::No;
         }
+        self.focus_covering_window();
+        self.update_stacking();
     }
 
     pub fn set_window_floating(&mut self, id: Option<&W::Id>, floating: bool) {
@@ -1544,6 +1609,7 @@ impl<W: LayoutElement> Workspace<W> {
         } else {
             FloatingActive::Yes
         };
+        self.update_stacking();
     }
 
     pub fn move_floating_window(
@@ -1644,18 +1710,24 @@ impl<W: LayoutElement> Workspace<W> {
         self.windows_mut().find(|win| win.is_wl_surface(wl_surface))
     }
 
+    /// All tiles, topmost first.
     pub fn tiles_with_render_positions(
         &self,
     ) -> impl Iterator<Item = (&Tile<W>, Point<f64, Logical>, bool)> {
-        let scrolling = self.scrolling.tiles_with_render_positions();
-
-        let floating = self.floating.tiles_with_render_positions();
         let visible = self.is_floating_visible();
-        // Porcelain: minimized windows are hidden.
-        let floating =
-            floating.map(move |(tile, pos)| (tile, pos, visible && !tile.window().is_minimized()));
+        let floating = move || {
+            // Porcelain: minimized windows are hidden.
+            self.floating
+                .tiles_with_render_positions()
+                .map(move |(tile, pos)| (tile, pos, visible && !tile.window().is_minimized()))
+        };
 
-        floating.chain(scrolling)
+        // Porcelain: some may be behind the maximized window.
+        let in_front = self.floating.count_in_front();
+        floating()
+            .take(in_front)
+            .chain(self.scrolling.tiles_with_render_positions())
+            .chain(floating().skip(in_front))
     }
 
     pub fn tiles_with_render_positions_mut(
@@ -1703,11 +1775,13 @@ impl<W: LayoutElement> Workspace<W> {
             });
     }
 
+    /// Draws the floating windows in front of the maximized window, or those `behind` it.
     pub fn render_floating<R: NiriRenderer>(
         &self,
         ctx: RenderCtx<R>,
         xray_pos: XrayPos,
         focus_ring: bool,
+        behind: bool,
         push: &mut dyn FnMut(WorkspaceRenderElement<R>),
     ) {
         if !self.is_floating_visible() {
@@ -1716,10 +1790,14 @@ impl<W: LayoutElement> Workspace<W> {
 
         let view_rect = Rectangle::from_size(self.view_size);
         let floating_focus_ring = focus_ring && self.floating_is_active();
-        self.floating
-            .render(ctx, xray_pos, view_rect, floating_focus_ring, &mut |elem| {
-                push(elem.into())
-            });
+        self.floating.render(
+            ctx,
+            xray_pos,
+            view_rect,
+            floating_focus_ring,
+            behind,
+            &mut |elem| push(elem.into()),
+        );
     }
 
     pub fn render_shadow<R: NiriRenderer>(
@@ -1795,6 +1873,23 @@ impl<W: LayoutElement> Workspace<W> {
         if self.floating.has_window(window) {
             self.floating
                 .start_close_animation_for_window(renderer, window, blocker);
+        } else if self.scrolling.is_stacked(window) {
+            // Porcelain: a maximized window fades out in its place on the screen. In the tiled
+            // layout it would scroll away as the view moves on to the next column.
+            let (tile, tile_pos) = self
+                .scrolling
+                .tiles_with_render_positions_mut(false)
+                .find(|(tile, _)| tile.window().id() == window)
+                .unwrap();
+            let Some(snapshot) = tile.take_unmap_snapshot() else {
+                return;
+            };
+            let tile_size = tile.tile_size();
+            let focused = !self.floating_is_active.get()
+                && self.scrolling.active_window().map(|win| win.id()) == Some(window);
+            self.floating.start_close_animation_for_tile(
+                renderer, snapshot, tile_size, tile_pos, blocker, !focused,
+            );
         } else {
             self.scrolling
                 .start_close_animation_for_window(renderer, window, blocker);
@@ -1809,8 +1904,9 @@ impl<W: LayoutElement> Workspace<W> {
         tile_pos: Point<f64, Logical>,
         blocker: TransactionBlocker,
     ) {
-        self.floating
-            .start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
+        self.floating.start_close_animation_for_tile(
+            renderer, snapshot, tile_size, tile_pos, blocker, false,
+        );
     }
 
     pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
@@ -1819,19 +1915,22 @@ impl<W: LayoutElement> Workspace<W> {
 
     pub fn window_under(&self, pos: Point<f64, Logical>) -> Option<(&W, HitType)> {
         // This logic is consistent with tiles_with_render_positions().
-        if self.is_floating_visible() {
-            if let Some(rv) = self
-                .floating
-                .tiles_with_render_positions()
-                // Porcelain: minimized windows are hidden.
-                .filter(|(tile, _)| !tile.window().is_minimized())
-                .find_map(|(tile, tile_pos)| HitType::hit_tile(tile, tile_pos, pos))
-            {
-                return Some(rv);
+        let floating = |behind: bool| {
+            if !self.is_floating_visible() {
+                return None;
             }
-        }
+            self.floating
+                .tiles_with_render_positions()
+                // Porcelain: minimized windows are hidden, and some may be behind the maximized
+                // window.
+                .filter(|(tile, _)| !tile.window().is_minimized())
+                .filter(|(tile, _)| self.floating.is_behind(tile.window().id()) == behind)
+                .find_map(|(tile, tile_pos)| HitType::hit_tile(tile, tile_pos, pos))
+        };
 
-        self.scrolling.window_under(pos)
+        floating(false)
+            .or_else(|| self.scrolling.window_under(pos))
+            .or_else(|| floating(true))
     }
 
     pub fn resize_edges_under(&self, pos: Point<f64, Logical>) -> Option<ResizeEdge> {
@@ -1916,6 +2015,10 @@ impl<W: LayoutElement> Workspace<W> {
     }
 
     pub fn refresh(&mut self, is_active: bool, is_focused: bool) {
+        // Every other way the focus or the maximized window can change ends up here before the next
+        // frame.
+        self.update_stacking();
+
         self.scrolling
             .refresh(is_active && !self.floating_is_active.get(), is_focused);
         self.floating
@@ -1935,7 +2038,7 @@ impl<W: LayoutElement> Workspace<W> {
     }
 
     pub fn activate_window(&mut self, window: &W::Id) -> bool {
-        if self.floating.activate_window(window) {
+        let found = if self.floating.activate_window(window) {
             self.floating_is_active = FloatingActive::Yes;
             true
         } else if self.scrolling.activate_window(window) {
@@ -1943,11 +2046,13 @@ impl<W: LayoutElement> Workspace<W> {
             true
         } else {
             false
-        }
+        };
+        self.update_stacking();
+        found
     }
 
     pub fn activate_window_without_raising(&mut self, window: &W::Id) -> bool {
-        if self.floating.activate_window_without_raising(window) {
+        let found = if self.floating.activate_window_without_raising(window) {
             self.floating_is_active = FloatingActive::Yes;
             true
         } else if self.scrolling.activate_window(window) {
@@ -1959,7 +2064,9 @@ impl<W: LayoutElement> Workspace<W> {
             true
         } else {
             false
-        }
+        };
+        self.update_stacking();
+        found
     }
 
     pub(super) fn scrolling_insert_position(&self, pos: Point<f64, Logical>) -> InsertPosition {

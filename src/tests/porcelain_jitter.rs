@@ -1,9 +1,9 @@
 //! Porcelain: maximizing, unmaximizing and minimizing move windows smoothly, frame by frame.
 //!
 //! The scene is the real desktop: a top bar and a dock that reserve their space and give it up
-//! while a window is maximized (as porcelain-shell does, a couple of frames after niri reports the
-//! maximized window), Porcelain's animation settings, and apps that answer every configure within
-//! a frame.
+//! while a window is maximized (as porcelain-shell does, some frames after niri reports the
+//! maximized window), Porcelain's animation settings, and apps that take from one to many frames to
+//! redraw at a new size.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -13,23 +13,36 @@ use niri_config::Config;
 use smithay::desktop::Window;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
-use smithay::utils::{Logical, Rectangle};
+use smithay::utils::{Logical, Point, Rectangle};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::porcelain_reach::add_layer;
 use super::*;
+use crate::utils::ResizeEdge;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 const BAR: i32 = 30;
 const DOCK: i32 = 60;
 
-struct Scene {
-    f: Fixture,
+pub(super) struct Scene {
+    pub f: Fixture,
     shell: ClientId,
     bar: WlSurface,
     dock: WlSurface,
-    apps: Vec<(ClientId, WlSurface, Window, u32)>,
+    pub apps: Vec<App>,
     time: Duration,
+}
+
+pub(super) struct App {
+    pub id: ClientId,
+    pub surface: WlSurface,
+    pub window: Window,
+    /// The last configure it answered.
+    acked: u32,
+    /// Frames it takes to redraw.
+    pub lag: usize,
+    /// The redraw in progress: frames left, and the configure it is for.
+    drawing: Option<(usize, u32, (i32, i32))>,
 }
 
 /// Sets the animation clock to `time` and freezes it there (like the upstream animation tests:
@@ -47,7 +60,7 @@ fn set_time(niri: &mut crate::niri::Niri, time: Duration) {
 }
 
 impl Scene {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let config =
             Config::parse_mem(include_str!("../../porcelain/theme/niri/porcelain.kdl")).unwrap();
         let mut f = Fixture::with_porcelain_config(config);
@@ -93,11 +106,24 @@ impl Scene {
     }
 
     /// Opens an app with a Porcelain title bar that picks `w` × `h`.
-    fn open(&mut self, w: u16, h: u16) -> Window {
+    pub fn open(&mut self, w: u16, h: u16) -> Window {
+        let id = self.f.add_client();
+        self.open_window(id, None, w, h)
+    }
+
+    /// Opens a dialog of an app's window.
+    pub fn open_dialog(&mut self, id: ClientId, parent: &WlSurface, w: u16, h: u16) -> Window {
+        self.open_window(id, Some(parent), w, h)
+    }
+
+    fn open_window(&mut self, id: ClientId, parent: Option<&WlSurface>, w: u16, h: u16) -> Window {
         let f = &mut self.f;
-        let id = f.add_client();
+        let parent = parent.map(|parent| f.client(id).window(parent).xdg_toplevel.clone());
         let window = f.client(id).create_window();
         let surface = window.surface.clone();
+        if let Some(parent) = parent {
+            window.set_parent(Some(&parent));
+        }
         f.client(id)
             .state
             .request_decoration(&surface, Mode::ServerSide);
@@ -112,7 +138,7 @@ impl Scene {
         f.double_roundtrip(id);
         f.niri_complete_animations();
 
-        let known: Vec<_> = self.apps.iter().map(|(_, _, w, _)| w.clone()).collect();
+        let known: Vec<_> = self.apps.iter().map(|app| app.window.clone()).collect();
         let mapped = f
             .niri()
             .layout
@@ -120,7 +146,14 @@ impl Scene {
             .map(|(_, m)| m.window.clone())
             .find(|w| !known.contains(w))
             .unwrap();
-        self.apps.push((id, surface, mapped.clone(), serial));
+        self.apps.push(App {
+            id,
+            surface,
+            window: mapped.clone(),
+            acked: serial,
+            lag: 0,
+            drawing: None,
+        });
         mapped
     }
 
@@ -139,32 +172,47 @@ impl Scene {
         f.double_roundtrip(self.shell);
     }
 
-    /// Every app answers its latest configure: at the size asked for, or its own if 0 × 0.
-    fn apps_answer(&mut self) {
-        for (id, surface, _, acked) in &mut self.apps {
-            let window = self.f.client(*id).window(surface);
-            let Some((serial, configure)) = window.configures_received.last().cloned() else {
+    pub fn app(&mut self, window: &Window) -> &mut App {
+        self.apps
+            .iter_mut()
+            .find(|app| app.window == *window)
+            .unwrap()
+    }
+
+    /// Every app works on its latest configure, and once it has redrawn, commits it: at the size
+    /// asked for, or its own if 0 × 0.
+    pub fn apps_answer(&mut self) {
+        for app in &mut self.apps {
+            let window = self.f.client(app.id).window(&app.surface);
+            let last = window.configures_received.last().cloned();
+            let (serial, configure) = last.unwrap();
+            if app.drawing.is_none() && serial != app.acked {
+                app.drawing = Some((app.lag, serial, configure.size));
+            }
+            let Some((left, serial, (w, h))) = app.drawing else {
                 continue;
             };
-            if serial == *acked {
+            if left > 0 {
+                app.drawing = Some((left - 1, serial, (w, h)));
                 continue;
             }
-            *acked = serial;
-            let (w, h) = configure.size;
+            app.drawing = None;
+            app.acked = serial;
             if w > 0 && h > 0 {
                 window.set_size(w as u16, h as u16);
             }
             window.attach_new_buffer();
-            window.ack_last_and_commit();
+            window.xdg_surface.ack_configure(serial);
+            window.commit();
         }
-        let ids: Vec<_> = self.apps.iter().map(|(id, ..)| *id).collect();
+        let ids: Vec<_> = self.apps.iter().map(|app| app.id).collect();
         for id in ids {
             self.f.double_roundtrip(id);
         }
     }
 
     /// Advances one frame: time, animations, then the apps answer any configure.
-    fn frame(&mut self) {
+    pub fn frame(&mut self) {
         self.time += FRAME;
         let niri = self.f.niri();
         set_time(niri, self.time);
@@ -205,8 +253,9 @@ impl Track {
         out
     }
 
-    /// Frames where an edge turns back (moves one way, then the other) or jumps by more than
-    /// `max_step` in one frame. A smooth movement has neither.
+    /// Frames where an edge turns back (moves one way, then the other), speeds up again after it
+    /// started slowing down, or jumps by more than `max_step` in one frame. A smooth glide has none
+    /// of these: it starts fast and only slows down.
     fn jitter(&self, max_step: f64) -> Vec<String> {
         let mut problems = Vec::new();
         let edges = |r: &Rectangle<f64, Logical>| {
@@ -220,6 +269,7 @@ impl Track {
         let frames: Vec<_> = self.frames.iter().flatten().collect();
         for e in 0..4 {
             let mut last_dir = 0.;
+            let mut last_step = f64::INFINITY;
             for i in 1..frames.len() {
                 let (name, prev) = edges(frames[i - 1])[e];
                 let (_, cur) = edges(frames[i])[e];
@@ -233,6 +283,15 @@ impl Track {
                         problems.push(format!("frame {i}: {name} edge turns back ({step:+.1} px)"));
                     }
                     last_dir = dir;
+
+                    // Positions are rounded to whole pixels.
+                    if step.abs() > last_step + 2. {
+                        problems.push(format!(
+                            "frame {i}: {name} edge speeds up again ({last_step:.1} to {:.1} px)",
+                            step.abs()
+                        ));
+                    }
+                    last_step = step.abs();
                 }
             }
         }
@@ -282,7 +341,7 @@ fn report(what: &str, a: &Track, b: &Track) -> (String, Vec<String>) {
     (out, problems)
 }
 
-fn scene_with_two_windows() -> (Scene, Window, Window) {
+pub(super) fn scene_with_two_windows() -> (Scene, Window, Window) {
     let mut scene = Scene::new();
     let a = scene.open(800, 600);
     let b = scene.open(400, 300);
@@ -296,6 +355,10 @@ fn scene_with_two_windows() -> (Scene, Window, Window) {
     (scene, a, b)
 }
 
+/// How many frames the app takes to redraw, and after how many the shell gives up (or takes back)
+/// its space. At 60 Hz, 8 frames are 133 ms and 20 are 333 ms: a heavy app on a slow laptop.
+const SPEEDS: [(usize, usize); 7] = [(0, 1), (0, 6), (2, 3), (3, 1), (8, 1), (8, 12), (20, 3)];
+
 /// Runs every movement and returns the frame tables and any jitter found.
 fn measure_all() -> (String, Vec<String>) {
     let mut log = String::new();
@@ -306,29 +369,23 @@ fn measure_all() -> (String, Vec<String>) {
         problems.extend(found.into_iter().map(|p| format!("{what}: {p}")));
     };
 
-    let (mut scene, a, b) = scene_with_two_windows();
-    scene.f.niri().layout.toggle_maximized(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, Some((2, false)));
-    add(
-        "maximize, the shell gives up its space 2 frames in",
-        &ta,
-        &tb,
-    );
-    scene.f.niri().layout.toggle_maximized(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, Some((2, true)));
-    add(
-        "unmaximize, the shell takes its space back 2 frames in",
-        &ta,
-        &tb,
-    );
+    for (app, shell) in SPEEDS {
+        let how = format!("the app takes {app} frames, the shell {shell}");
+        let (mut scene, a, b) = scene_with_two_windows();
+        scene.app(&a).lag = app;
+        scene.f.niri().layout.toggle_maximized(&a);
+        let (ta, tb) = run(&mut scene, &a, &b, 50, Some((shell, false)));
+        add(&format!("maximize, {how}"), &ta, &tb);
+        scene.f.niri().layout.toggle_maximized(&a);
+        let (ta, tb) = run(&mut scene, &a, &b, 50, Some((shell, true)));
+        add(&format!("unmaximize, {how}"), &ta, &tb);
 
-    let (mut scene, a, b) = scene_with_two_windows();
-    scene.f.niri().layout.toggle_maximized(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
-    add("maximize, no shell reaction", &ta, &tb);
-    scene.f.niri().layout.toggle_maximized(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
-    add("unmaximize, no shell reaction", &ta, &tb);
+        scene.f.niri().layout.toggle_maximized(&a);
+        run(&mut scene, &a, &b, 50, Some((shell, false)));
+        scene.f.niri().layout.minimize_window(&a);
+        let (ta, tb) = run(&mut scene, &a, &b, 50, Some((shell, true)));
+        add(&format!("minimize a maximized window, {how}"), &ta, &tb);
+    }
 
     let (mut scene, a, b) = scene_with_two_windows();
     scene.f.niri().layout.minimize_window(&a);
@@ -338,16 +395,18 @@ fn measure_all() -> (String, Vec<String>) {
     let (ta, tb) = run(&mut scene, &a, &b, 24, None);
     add("restore from minimized", &ta, &tb);
 
+    // The other window is already maximized.
     let (mut scene, a, b) = scene_with_two_windows();
+    scene.f.niri().layout.toggle_maximized(&b);
+    run(&mut scene, &a, &b, 50, Some((3, false)));
+    scene.f.niri().layout.activate_window(&a);
+    run(&mut scene, &a, &b, 24, None);
     scene.f.niri().layout.toggle_maximized(&a);
-    run(&mut scene, &a, &b, 24, Some((2, false)));
-    scene.f.niri().layout.minimize_window(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, Some((2, true)));
-    add(
-        "minimize a maximized window, the shell takes its space back",
-        &ta,
-        &tb,
-    );
+    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
+    add("maximize over a maximized window", &ta, &tb);
+    scene.f.niri().layout.toggle_maximized(&a);
+    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
+    add("unmaximize over a maximized window", &ta, &tb);
 
     (log, problems)
 }
@@ -356,6 +415,131 @@ fn measure_all() -> (String, Vec<String>) {
 fn maximize_unmaximize_and_minimize_move_smoothly() {
     let (log, problems) = measure_all();
     assert!(problems.is_empty(), "{}\n{log}", problems.join("\n"));
+}
+
+/// The app is asked for the whole screen right away, not first for the space between the top bar
+/// and the dock: one redraw, one glide.
+#[test]
+fn maximizing_asks_the_app_for_one_size() {
+    let (mut scene, a, b) = scene_with_two_windows();
+    let App { id, surface, .. } = scene.app(&a);
+    let (id, surface) = (*id, surface.clone());
+    let sizes = |scene: &mut Scene| {
+        let window = scene.f.client(id).window(&surface);
+        let mut sizes: Vec<_> = window
+            .configures_received
+            .iter()
+            .map(|(_, c)| c.size)
+            .collect();
+        sizes.dedup();
+        sizes
+    };
+    let before = sizes(&mut scene).len();
+    scene.f.niri().layout.toggle_maximized(&a);
+    run(&mut scene, &a, &b, 30, Some((6, false)));
+    assert_eq!(sizes(&mut scene)[before..], [(1920, 1080 - 36)]);
+}
+
+/// Changing one's mind in the middle: the window turns around, without going anywhere else.
+#[test]
+fn unmaximizing_in_the_middle_turns_around() {
+    for lag in [0, 3, 8] {
+        let (mut scene, a, b) = scene_with_two_windows();
+        let small = scene.drawn(&a).unwrap();
+        scene.app(&a).lag = lag;
+        scene.f.niri().layout.toggle_maximized(&a);
+        run(&mut scene, &a, &b, lag + 5, None);
+        let middle = scene.drawn(&a).unwrap();
+        assert!(small.size.w < middle.size.w && middle.size.w < 1920.);
+
+        scene.f.niri().layout.toggle_maximized(&a);
+        let (t, _) = run(&mut scene, &a, &b, 60, None);
+        let screen = Rectangle::from_size((1920., 1080.).into());
+        for r in t.frames.iter().flatten() {
+            assert!(
+                r.contains_rect(small) && screen.contains_rect(*r),
+                "lag {lag}: {r:?}\n{}",
+                t.table("A")
+            );
+        }
+        assert_eq!(scene.drawn(&a).unwrap(), small);
+    }
+}
+
+/// With Reduce motion a slow app's window doesn't jump to the corner at its old size first.
+#[test]
+fn reduce_motion_maximizes_in_one_step() {
+    let (mut scene, a, b) = scene_with_two_windows();
+    let niri = scene.f.niri();
+    niri.config.borrow_mut().porcelain.reduce_motion = true;
+    niri.layout.update_config(&niri.config.borrow());
+    let small = scene.drawn(&a).unwrap();
+    scene.app(&a).lag = 8;
+    scene.f.niri().layout.toggle_maximized(&a);
+    let (t, _) = run(&mut scene, &a, &b, 30, None);
+    let screen = Rectangle::from_size((1920., 1080.).into());
+    for r in t.frames.iter().flatten() {
+        assert!(*r == small || *r == screen, "{r:?}\n{}", t.table("A"));
+    }
+    assert_eq!(scene.drawn(&a).unwrap(), screen);
+}
+
+/// Dragging an edge: it follows the pointer as fast as the app redraws, and the opposite edges
+/// don't move, also when the pointer goes behind the top bar.
+#[test]
+fn dragging_an_edge_moves_only_that_edge() {
+    for lag in [0, 3, 8] {
+        for (edge, step) in [
+            (ResizeEdge::RIGHT, (12., 0.)),
+            (ResizeEdge::LEFT, (-12., 0.)),
+            (ResizeEdge::TOP, (0., -12.)),
+            (ResizeEdge::TOP, (0., 40.)),
+            (ResizeEdge::BOTTOM, (0., 12.)),
+            (ResizeEdge::TOP_LEFT, (-12., -12.)),
+        ] {
+            let (mut scene, a, _) = scene_with_two_windows();
+            let start = scene.drawn(&a).unwrap();
+            scene.app(&a).lag = lag;
+            let layout = &mut scene.f.niri().layout;
+            assert!(layout.interactive_resize_begin(a.clone(), edge));
+            let mut t = Track::default();
+            for i in 1..=50 {
+                if i <= 30 {
+                    let i = f64::from(i);
+                    let delta = Point::from((step.0 * i, step.1 * i));
+                    let layout = &mut scene.f.niri().layout;
+                    layout.interactive_resize_update(&a, delta);
+                } else if i == 31 {
+                    scene.f.niri().layout.interactive_resize_end(&a);
+                }
+                scene.frame();
+                t.frames.push(scene.drawn(&a));
+            }
+
+            let what = format!("lag {lag}, {edge:?} by {step:?}\n{}", t.table("A"));
+            let start_end = start.loc + start.size;
+            for r in t.frames.iter().flatten() {
+                let end = r.loc + r.size;
+                assert!(r.loc.y >= f64::from(BAR), "{what}");
+                assert!(
+                    edge.contains(ResizeEdge::LEFT) || r.loc.x == start.loc.x,
+                    "{what}"
+                );
+                assert!(
+                    edge.contains(ResizeEdge::TOP) || r.loc.y == start.loc.y,
+                    "{what}"
+                );
+                assert!(
+                    edge.contains(ResizeEdge::RIGHT) || end.x == start_end.x,
+                    "{what}"
+                );
+                assert!(
+                    edge.contains(ResizeEdge::BOTTOM) || end.y == start_end.y,
+                    "{what}"
+                );
+            }
+        }
+    }
 }
 
 /// Prints the frame-by-frame numbers: `cargo test porcelain_jitter -- --nocapture --ignored`.
