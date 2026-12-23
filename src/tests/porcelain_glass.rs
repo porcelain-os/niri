@@ -178,21 +178,22 @@ impl Scene {
     /// Redraws a window at the size it was last asked to have, like its app would.
     pub fn answer(&mut self, surface: &WlSurface) {
         let id = self.id;
-        self.f.double_roundtrip(id);
-        let window = self.f.client(id).window(surface);
-        let (w, h) = match window.recent_configures().last().map(|c| c.size) {
-            None => return,
-            Some((0, 0)) => (660, 404),
-            Some(size) => size,
-        };
-        let tint = (palette(self.dark).glass_tint.a * 255.).round() as u8;
-        let pixels = vec![tint; (w * h * 4) as usize];
-        let buffer = self.f.client(id).picture_buffer(w, h, &pixels);
-        let window = self.f.client(id).window(surface);
-        window.surface.attach(Some(&buffer), 0, 0);
-        window.set_size(w as u16, h as u16);
-        window.ack_last_and_commit();
-        self.f.double_roundtrip(id);
+        loop {
+            self.f.double_roundtrip(id);
+            let window = self.f.client(id).window(surface);
+            let (w, h) = match window.recent_configures().last().map(|c| c.size) {
+                None => return,
+                Some((0, 0)) => (660, 404),
+                Some(size) => size,
+            };
+            let tint = (palette(self.dark).glass_tint.a * 255.).round() as u8;
+            let pixels = vec![tint; (w * h * 4) as usize];
+            let buffer = self.f.client(id).picture_buffer(w, h, &pixels);
+            let window = self.f.client(id).window(surface);
+            window.surface.attach(Some(&buffer), 0, 0);
+            window.set_size(w as u16, h as u16);
+            window.ack_last_and_commit();
+        }
     }
 
     pub fn settle(&mut self) {
@@ -935,5 +936,65 @@ fn egl_glass_partial_redraws_look_like_full_ones() {
 
         let differ = now.iter().zip(&fresh).filter(|(a, b)| a.abs_diff(**b) > 3);
         assert_eq!(differ.count(), 0, "step {step}");
+    }
+}
+
+#[test]
+fn egl_glass_stays_the_same_while_a_window_resizes() {
+    let animations = r#"
+        animations {
+            window-resize {
+                duration-ms 240
+                curve "linear"
+            }
+        }
+    "#;
+    for dark in [true, false] {
+        // One color all over, so the window should be, too.
+        let mut s = Scene::new(dark, &picture(W, H, |_, _| [100, 100, 100]), animations);
+        let window = s.open();
+        s.settle();
+        s.place(200., 200.);
+        s.settle();
+        s.frame();
+        let mean = |pixels: &[u8], x: i32| -> f64 {
+            let sum: f64 = area(pixels, (x, 300, 4, 200))
+                .map(|c| f64::from(c[1]))
+                .sum();
+            sum / 800.
+        };
+        let still = mean(&s.pixels(), 500);
+
+        for width in [900, 660] {
+            let start = s.stop_clock();
+            let change = niri_ipc::SizeChange::SetFixed(width);
+            s.f.niri().layout.set_window_width(None, change);
+            s.answer(&window);
+            let mut widths = Vec::new();
+            for ms in (0..=280).step_by(20) {
+                s.at(start, ms);
+                s.frame();
+                let pixels = s.pixels();
+                let workspace = s.f.niri().layout.active_workspace().unwrap();
+                let (tile, pos, _) = workspace.tiles_with_render_positions().next().unwrap();
+                let size = tile.animated_tile_size();
+                widths.push(size.w as i32);
+                // Everywhere but at the very edge, where the light is.
+                let end = (pos.x + size.w) as i32 - 8;
+                for x in (204..end - 4).step_by(4).chain([end - 4]) {
+                    let now = mean(&pixels, x);
+                    assert!(
+                        (now - still).abs() < 3.,
+                        "to {width}, {ms} ms (dark: {dark}): {now:.1} at {x} of {end}, not {still:.1}"
+                    );
+                }
+            }
+            let between = widths.iter().filter(|w| (670..890).contains(*w)).count();
+            assert!(
+                between >= 5,
+                "no animation to {width} (dark: {dark}): {widths:?}"
+            );
+            s.settle();
+        }
     }
 }
