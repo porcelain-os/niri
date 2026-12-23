@@ -1,5 +1,6 @@
 use core::f64;
 use std::rc::Rc;
+use std::time::Duration;
 
 use niri_config::porcelain::theme;
 use niri_config::utils::MergeWith as _;
@@ -106,6 +107,10 @@ pub struct Tile<W: LayoutElement> {
     /// The animation of a tile visually moving vertically.
     move_y_animation: Option<MoveAnimation>,
 
+    /// Porcelain: the move animations wait at their start until the window starts resizing, or
+    /// until this time, whichever comes first (see [`Self::move_with_next_resize`]).
+    move_waits_for_resize: Option<Duration>,
+
     /// The animation of the tile's opacity.
     pub(super) alpha_animation: Option<AlphaAnimation>,
 
@@ -180,6 +185,10 @@ struct MoveAnimation {
     from: f64,
 }
 
+/// Porcelain: how long a maximize or unmaximize waits for the app to start resizing before its
+/// glide starts anyway (an app that doesn't change size, or is slow to answer).
+const MOVE_WAIT_FOR_RESIZE: Duration = Duration::from_millis(100); // not a design value
+
 /// Porcelain: minimizing shrinks the window toward the dock (the bottom centre of the screen
 /// until there is one) while it fades out; restoring plays it backwards.
 const MINIMIZE_MS: u32 = theme::motion::MINIMIZE_MS;
@@ -244,6 +253,7 @@ impl<W: LayoutElement> Tile<W> {
             resize_animation: None,
             move_x_animation: None,
             move_y_animation: None,
+            move_waits_for_resize: None,
             alpha_animation: None,
             minimize_animation: None,
             interactive_move_offset: Point::from((0., 0.)),
@@ -438,6 +448,11 @@ impl<W: LayoutElement> Tile<W> {
                     fullscreen_progress,
                     expanded_progress,
                 });
+
+                // Porcelain: the window started resizing; the move that waited starts with it. A
+                // commit that doesn't change the size (say, the app noticing it was focused)
+                // keeps it waiting.
+                self.start_waiting_move();
             } else {
                 self.resize_animation = None;
             }
@@ -482,6 +497,14 @@ impl<W: LayoutElement> Tile<W> {
             if resize.anim.is_done() {
                 self.resize_animation = None;
             }
+        }
+
+        // Porcelain: the app took too long to resize; glide anyway.
+        if self
+            .move_waits_for_resize
+            .is_some_and(|until| until <= self.clock.now())
+        {
+            self.start_waiting_move();
         }
 
         if let Some(move_) = &mut self.move_x_animation {
@@ -672,11 +695,14 @@ impl<W: LayoutElement> Tile<W> {
     pub fn render_offset(&self) -> Point<f64, Logical> {
         let mut offset = Point::from((0., 0.));
 
+        // Porcelain: a move waiting for the window to resize holds at its start.
+        let waiting = self.move_waits_for_resize.is_some();
+        let value = |anim: &Animation| if waiting { 1. } else { anim.value() };
         if let Some(move_) = &self.move_x_animation {
-            offset.x += move_.from * move_.anim.value();
+            offset.x += move_.from * value(&move_.anim);
         }
         if let Some(move_) = &self.move_y_animation {
-            offset.y += move_.from * move_.anim.value();
+            offset.y += move_.from * value(&move_.anim);
         }
 
         offset += self.interactive_move_offset;
@@ -764,6 +790,37 @@ impl<W: LayoutElement> Tile<W> {
     pub fn stop_move_animations(&mut self) {
         self.move_x_animation = None;
         self.move_y_animation = None;
+        self.move_waits_for_resize = None;
+    }
+
+    /// Porcelain: makes the move animation just started wait for the window's next resize, so the
+    /// window glides and changes size together.
+    ///
+    /// For maximize and unmaximize: the window moves at once, but the app redraws at its new size
+    /// a frame or more later, so without waiting the window would first slide at its old size and
+    /// its far edges would move one way, then back.
+    pub fn move_with_next_resize(&mut self) {
+        let moving = [&self.move_x_animation, &self.move_y_animation]
+            .into_iter()
+            .flatten()
+            .any(|move_| !move_.anim.is_done());
+        if !moving {
+            return;
+        }
+        self.move_waits_for_resize = Some(self.clock.now() + MOVE_WAIT_FOR_RESIZE);
+    }
+
+    /// Porcelain: starts the move animation that waited for a resize, from its beginning.
+    fn start_waiting_move(&mut self) {
+        if self.move_waits_for_resize.take().is_none() {
+            return;
+        }
+        for move_ in [&mut self.move_x_animation, &mut self.move_y_animation]
+            .into_iter()
+            .flatten()
+        {
+            move_.anim = move_.anim.restarted(1., 0., 0.);
+        }
     }
 
     pub fn animate_alpha(&mut self, from: f64, to: f64, config: niri_config::Animation) {
@@ -1196,6 +1253,17 @@ impl<W: LayoutElement> Tile<W> {
             return None;
         }
         self.title_bar_height_nonfullscreen()
+    }
+
+    /// Porcelain: how much of the top of the floating tile must stay on screen, clear of the top
+    /// bar and the dock, so it can be grabbed: its title bar, or as much for an app that draws its
+    /// own. Zero keeps niri's own limits (`floating-by-default false`).
+    pub fn floating_reach(&self) -> f64 {
+        if !self.options.layout.floating_by_default {
+            return 0.;
+        }
+        self.title_bar_height_nonfullscreen()
+            .unwrap_or_else(|| round_logical_in_physical_max1(self.scale, title_bar::HEIGHT))
     }
 
     /// Porcelain: height of the title bar if the window has one outside fullscreen.

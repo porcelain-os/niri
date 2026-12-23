@@ -11,6 +11,8 @@ mod layer_shell;
 mod porcelain;
 // Porcelain: the design values come from the design tokens.
 mod porcelain_design_values;
+mod porcelain_jitter;
+mod porcelain_reach;
 // Porcelain: compositor-drawn title bars.
 mod porcelain_title_bars;
 mod remove_output;

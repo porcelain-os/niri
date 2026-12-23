@@ -29,7 +29,25 @@ upstream.
   them. Dragging by the bar keeps the grab point under the pointer.
 - Windows with this title bar resize from any edge or corner: an invisible
   band reaches 6px outside the edges (2px inside), and the corners take the
-  16px radius. Apps that draw their own frame resize themselves.
+  16px radius. Apps that draw their own frame resize themselves. On the band
+  the pointer is the resize arrow; off it, the pointer goes back to what the
+  app last asked for (a text field keeps its text pointer), even where the
+  band lies over the window and the app never sees the pointer leave.
+- A floating window's title bar always stays where the mouse can reach it, as
+  on macOS: never behind the top bar, never so low it goes behind the dock.
+  Let go of a window there and it glides back (the window-movement animation;
+  with Reduce motion, at once). Keyboard moves and screen changes keep to the
+  same limits; a window taller than the screen hangs from below the top bar.
+  Floating positions are fractions of the whole output, not of the working
+  area, so windows stay put when the bar and the dock give up their space for
+  a maximized window. Code: `recompute_logical_pos` and `pos_area` in
+  `src/layout/floating.rs`, tests in `src/tests/porcelain_reach.rs`.
+- Maximize, unmaximize and fullscreen glide in one piece: the window's move
+  waits until the app redraws at its new size (at most 100 ms), then position
+  and size animate together, so no edge moves one way and then back. Windows
+  moved by the bar and the dock giving up or taking back their space glide
+  too. `src/tests/porcelain_jitter.rs` measures every frame; run its ignored
+  test with `--nocapture` to print them.
 - Glass doesn't flicker when windows open or close: while a window is drawn
   offscreen for the animation, its blur uses the blurred wallpaper (xray). It keeps the window's top
   corners. Drag moves the window, double-click maximizes, and the buttons act

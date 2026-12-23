@@ -547,6 +547,20 @@ impl<W: LayoutElement> Workspace<W> {
 
         let fractional_scale_changed = self.scale.fractional_scale() != scale.fractional_scale();
 
+        // Porcelain: the top bar and the dock give up their space for a maximized window and take
+        // it back afterwards. Windows that move because of it (the maximized one) glide there
+        // instead of jumping, even in the middle of maximizing.
+        let glide = self.options.layout.floating_by_default
+            && !scale_transform_changed
+            && self.view_size == size;
+        let before: Vec<_> = if glide {
+            self.tiles_with_render_positions()
+                .map(|(tile, pos, _)| (tile.window().id().clone(), pos - tile.render_offset()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         self.scale = scale;
         self.transform = transform;
         self.view_size = size;
@@ -576,6 +590,18 @@ impl<W: LayoutElement> Workspace<W> {
         }
 
         self.background_buffer.resize(size);
+
+        if glide {
+            for (tile, pos) in self.tiles_with_render_positions_mut(false) {
+                let Some((_, old)) = before.iter().find(|(id, _)| id == tile.window().id()) else {
+                    continue;
+                };
+                let delta = *old - (pos - tile.render_offset());
+                if delta.x.abs() > 0.5 || delta.y.abs() > 0.5 {
+                    tile.animate_move_from(delta);
+                }
+            }
+        }
 
         if scale_transform_changed {
             for window in self.windows() {
@@ -1286,6 +1312,7 @@ impl<W: LayoutElement> Workspace<W> {
                     // Unfullscreen and float in one call so it has a chance to notice and request a
                     // (0, 0) size, rather than the scrolling column size.
                     self.toggle_window_floating(Some(window));
+                    self.move_with_next_resize(window);
                     return;
                 }
             }
@@ -1308,6 +1335,10 @@ impl<W: LayoutElement> Workspace<W> {
             .unwrap();
         if was_normal && !tile.window().pending_sizing_mode().is_normal() {
             tile.restore_to_floating = restore_to_floating;
+        }
+
+        if restore_to_floating {
+            self.move_with_next_resize(window);
         }
     }
 
@@ -1346,6 +1377,7 @@ impl<W: LayoutElement> Workspace<W> {
                 // Unmaximize and float in one call so it has a chance to notice and request a
                 // (0, 0) size, rather than the scrolling column size.
                 self.toggle_window_floating(Some(window));
+                self.move_with_next_resize(window);
                 return;
             }
         }
@@ -1367,6 +1399,18 @@ impl<W: LayoutElement> Workspace<W> {
             .unwrap();
         if was_normal && !tile.window().pending_sizing_mode().is_normal() {
             tile.restore_to_floating = restore_to_floating;
+        }
+
+        if restore_to_floating {
+            self.move_with_next_resize(window);
+        }
+    }
+
+    /// Porcelain: a floating window going maximized or fullscreen, or back, glides to its new
+    /// place together with its resize, not ahead of it.
+    fn move_with_next_resize(&mut self, window: &W::Id) {
+        if let Some(tile) = self.tiles_mut().find(|tile| tile.window().id() == window) {
+            tile.move_with_next_resize();
         }
     }
 
@@ -1452,6 +1496,7 @@ impl<W: LayoutElement> Workspace<W> {
     pub fn minimize_window(&mut self, id: &W::Id) {
         if !self.floating.has_window(id) {
             self.toggle_window_floating(Some(id));
+            self.move_with_next_resize(id);
         }
 
         self.floating.minimize_window(id);

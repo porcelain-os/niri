@@ -90,13 +90,21 @@ struct Data {
     /// Cached actual size of the tile.
     size: Size<f64, Logical>,
 
-    /// Working area used for conversions.
+    /// Working area used for clamping.
     working_area: Rectangle<f64, Logical>,
+
+    /// Area that `pos` is relative to: the working area, or with Porcelain the whole output, so
+    /// windows stay put when the top bar and the dock give up or take back their space.
+    pos_area: Rectangle<f64, Logical>,
+
+    /// Porcelain: how much of the top of the tile must stay reachable (its title bar).
+    reach: f64,
 }
 
 impl Data {
     pub fn new<W: LayoutElement>(
         working_area: Rectangle<f64, Logical>,
+        pos_area: Rectangle<f64, Logical>,
         tile: &Tile<W>,
         logical_pos: Point<f64, Logical>,
     ) -> Self {
@@ -105,6 +113,8 @@ impl Data {
             logical_pos: Point::default(),
             size: Size::default(),
             working_area,
+            pos_area,
+            reach: 0.,
         };
         rv.update(tile);
         rv.set_logical_pos(logical_pos);
@@ -134,7 +144,7 @@ impl Data {
     }
 
     fn recompute_logical_pos(&mut self) {
-        let mut logical_pos = Self::scale_by_working_area(self.working_area, self.pos);
+        let mut logical_pos = Self::scale_by_working_area(self.pos_area, self.pos);
 
         // Make sure the window doesn't go too much off-screen. Numbers taken from Mutter.
         let min_on_screen_hor = f64::clamp(self.size.w / 4., 10., 75.);
@@ -144,41 +154,57 @@ impl Data {
 
         logical_pos -= self.working_area.loc;
         logical_pos.x = f64::max(logical_pos.x, -max_off_screen_hor);
-        logical_pos.y = f64::max(logical_pos.y, -max_off_screen_ver);
         logical_pos.x = f64::min(
             logical_pos.x,
             self.working_area.size.w - self.size.w + max_off_screen_hor,
         );
-        logical_pos.y = f64::min(
-            logical_pos.y,
-            self.working_area.size.h - self.size.h + max_off_screen_ver,
-        );
+        if self.reach > 0. {
+            // Porcelain: like macOS, the title bar always stays where the mouse can reach it:
+            // never above the working area (behind the top bar), and never so low that it goes
+            // behind the dock. The top wins, so a window taller than the screen hangs from it.
+            let reach = f64::min(self.reach, self.size.h);
+            logical_pos.y = f64::min(logical_pos.y, self.working_area.size.h - reach);
+            logical_pos.y = f64::max(logical_pos.y, 0.);
+        } else {
+            logical_pos.y = f64::max(logical_pos.y, -max_off_screen_ver);
+            logical_pos.y = f64::min(
+                logical_pos.y,
+                self.working_area.size.h - self.size.h + max_off_screen_ver,
+            );
+        }
         logical_pos += self.working_area.loc;
 
         self.logical_pos = logical_pos;
     }
 
-    pub fn update_config(&mut self, working_area: Rectangle<f64, Logical>) {
-        if self.working_area == working_area {
+    pub fn update_config(
+        &mut self,
+        working_area: Rectangle<f64, Logical>,
+        pos_area: Rectangle<f64, Logical>,
+    ) {
+        if self.working_area == working_area && self.pos_area == pos_area {
             return;
         }
 
         self.working_area = working_area;
+        self.pos_area = pos_area;
         self.recompute_logical_pos();
     }
 
     pub fn update<W: LayoutElement>(&mut self, tile: &Tile<W>) {
         let size = tile.tile_size();
-        if self.size == size {
+        let reach = tile.floating_reach();
+        if self.size == size && self.reach == reach {
             return;
         }
 
         self.size = size;
+        self.reach = reach;
         self.recompute_logical_pos();
     }
 
     pub fn set_logical_pos(&mut self, logical_pos: Point<f64, Logical>) {
-        self.pos = Self::logical_to_size_frac_in_working_area(self.working_area, logical_pos);
+        self.pos = Self::logical_to_size_frac_in_working_area(self.pos_area, logical_pos);
 
         // This will clamp the logical position to the current working area.
         self.recompute_logical_pos();
@@ -228,10 +254,11 @@ impl<W: LayoutElement> FloatingSpace<W> {
         scale: f64,
         options: Rc<Options>,
     ) {
+        let pos_area = pos_area(&options, view_size, working_area);
         for (tile, data) in zip(&mut self.tiles, &mut self.data) {
             tile.update_config(view_size, scale, options.clone());
             data.update(tile);
-            data.update_config(working_area);
+            data.update_config(working_area, pos_area);
         }
 
         self.view_size = view_size;
@@ -452,7 +479,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
             center_preferring_top_left_in_area(self.working_area, tile.tile_size())
         });
 
-        let data = Data::new(self.working_area, &tile, pos);
+        let data = Data::new(self.working_area, self.pos_area(), &tile, pos);
         self.data.insert(idx, data);
         self.tiles.insert(idx, tile);
 
@@ -1291,11 +1318,16 @@ impl<W: LayoutElement> FloatingSpace<W> {
     }
 
     pub fn scale_by_working_area(&self, pos: Point<f64, SizeFrac>) -> Point<f64, Logical> {
-        Data::scale_by_working_area(self.working_area, pos)
+        Data::scale_by_working_area(self.pos_area(), pos)
     }
 
     pub fn logical_to_size_frac(&self, logical_pos: Point<f64, Logical>) -> Point<f64, SizeFrac> {
-        Data::logical_to_size_frac_in_working_area(self.working_area, logical_pos)
+        Data::logical_to_size_frac_in_working_area(self.pos_area(), logical_pos)
+    }
+
+    /// The area that floating positions are fractions of.
+    fn pos_area(&self) -> Rectangle<f64, Logical> {
+        pos_area(&self.options, self.view_size, self.working_area)
     }
 
     fn move_and_animate(&mut self, idx: usize, new_pos: Point<f64, Logical>) {
@@ -1436,7 +1468,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
             let mut data2 = *data;
             data2.update(tile);
-            data2.update_config(self.working_area);
+            data2.update_config(self.working_area, self.pos_area());
             assert_eq!(data, &data2, "tile data must be up to date");
 
             for tile_below in &self.tiles[i + 1..] {
@@ -1481,6 +1513,23 @@ fn compute_toplevel_bounds(
         f64::max(working_area_size.h - border, 1.),
     ))
     .to_i32_floor()
+}
+
+/// The area that floating positions are fractions of.
+///
+/// Porcelain: the whole output, so windows don't shift when the top bar and the dock give up their
+/// space for a maximized window and take it back afterwards (the working area changes, the output
+/// doesn't), and an unmaximized window comes back exactly where it was. Upstream: the working area.
+fn pos_area(
+    options: &Options,
+    view_size: Size<f64, Logical>,
+    working_area: Rectangle<f64, Logical>,
+) -> Rectangle<f64, Logical> {
+    if options.layout.floating_by_default {
+        Rectangle::from_size(view_size)
+    } else {
+        working_area
+    }
 }
 
 fn resolve_preset_size(preset: PresetSize, view_size: f64) -> ResolvedSize {
