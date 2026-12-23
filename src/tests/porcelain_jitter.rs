@@ -10,14 +10,19 @@ use std::time::Duration;
 
 use client::{ClientId, LayerConfigureProps, LayerMargin};
 use niri_config::Config;
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::gles::GlesTexture;
+use smithay::backend::renderer::{Bind as _, Color32F, ExportMem as _, Offscreen as _};
 use smithay::desktop::Window;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
-use smithay::utils::{Logical, Point, Rectangle};
+use smithay::utils::{Buffer, Logical, Point, Rectangle, Size, Transform};
 use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::porcelain_reach::add_layer;
 use super::*;
+use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::utils::ResizeEdge;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -41,6 +46,8 @@ pub(super) struct App {
     acked: u32,
     /// Frames it takes to redraw.
     pub lag: usize,
+    /// What it fills its window with (blue, green, red, alpha), if anything.
+    color: Option<[u8; 4]>,
     /// The redraw in progress: frames left, and the configure it is for.
     drawing: Option<(usize, u32, (i32, i32))>,
 }
@@ -152,6 +159,7 @@ impl Scene {
             window: mapped.clone(),
             acked: serial,
             lag: 0,
+            color: None,
             drawing: None,
         });
         mapped
@@ -183,7 +191,9 @@ impl Scene {
     /// asked for, or its own if 0 × 0.
     pub fn apps_answer(&mut self) {
         for app in &mut self.apps {
-            let window = self.f.client(app.id).window(&app.surface);
+            let client = self.f.client(app.id);
+            let picture = app.color.map(|color| client.picture_buffer(1, 1, &color));
+            let window = client.window(&app.surface);
             let last = window.configures_received.last().cloned();
             let (serial, configure) = last.unwrap();
             if app.drawing.is_none() && serial != app.acked {
@@ -201,7 +211,10 @@ impl Scene {
             if w > 0 && h > 0 {
                 window.set_size(w as u16, h as u16);
             }
-            window.attach_new_buffer();
+            match &picture {
+                Some(picture) => window.surface.attach(Some(picture), 0, 0),
+                None => window.attach_new_buffer(),
+            }
             window.xdg_surface.ack_configure(serial);
             window.commit();
         }
@@ -218,6 +231,37 @@ impl Scene {
         set_time(niri, self.time);
         niri.advance_animations();
         self.apps_answer();
+    }
+
+    /// The screen as it is drawn now: red, green, blue, alpha, row by row.
+    fn pixels(&mut self) -> Vec<u8> {
+        let output = self.f.niri_output(1);
+        let state = self.f.niri_state();
+        state.niri.update_render_elements(Some(&output));
+        let niri = &state.niri;
+        state
+            .backend
+            .headless()
+            .with_primary_renderer(|renderer| {
+                let ctx = RenderCtx {
+                    renderer,
+                    target: RenderTarget::Output,
+                    xray: None,
+                };
+                let elements = niri.render_to_vec(ctx, &output, false);
+                let size = Size::<i32, Buffer>::from((1920, 1080));
+                let mut texture: GlesTexture =
+                    renderer.create_buffer(Fourcc::Abgr8888, size).unwrap();
+                let mut target = renderer.bind(&mut texture).unwrap();
+                OutputDamageTracker::new((1920, 1080), 1., Transform::Normal)
+                    .render_output(renderer, &mut target, 0, &elements, Color32F::BLACK)
+                    .unwrap();
+                let mapping = renderer
+                    .copy_framebuffer(&target, Rectangle::from_size(size), Fourcc::Abgr8888)
+                    .unwrap();
+                renderer.map_texture(&mapping).unwrap().to_vec()
+            })
+            .unwrap()
     }
 
     /// Where `window` is drawn now, animations included (its title bar's top left corner and its
@@ -463,6 +507,53 @@ fn unmaximizing_in_the_middle_turns_around() {
             );
         }
         assert_eq!(scene.drawn(&a).unwrap(), small);
+    }
+}
+
+/// The color at a point of the screen.
+fn rgb_at(pixels: &[u8], x: i32, y: i32) -> [u8; 3] {
+    let i = ((y * 1920 + x) * 4) as usize;
+    [pixels[i], pixels[i + 1], pixels[i + 2]]
+}
+
+/// The part of a window that a maximize uncovers (and an unmaximize takes away) is there from the
+/// first frame, as solid as the rest: it doesn't start empty and fade in.
+#[test]
+fn the_window_is_solid_up_to_its_moving_edges() {
+    // Opaque, and see-through like the Terminal.
+    for color in [[0, 64, 128, 255], [140; 4]] {
+        let (mut scene, a, b) = scene_with_two_windows();
+        scene.f.niri().layout.minimize_window(&b);
+        // The app draws its color from the next time it redraws.
+        scene.app(&a).color = Some(color);
+        for _ in 0..2 {
+            scene.f.niri().layout.toggle_maximized(&a);
+            run(&mut scene, &a, &b, 30, None);
+        }
+
+        let r = scene.drawn(&a).unwrap().to_i32_round::<i32>();
+        let expected = rgb_at(&scene.pixels(), r.loc.x + r.size.w / 2, r.loc.y + 300);
+        assert_ne!(expected, [0; 3]);
+
+        for what in ["maximize", "unmaximize"] {
+            scene.f.niri().layout.toggle_maximized(&a);
+            for frame in 0..20 {
+                let r = scene.drawn(&a).unwrap().to_i32_round::<i32>();
+                let end = r.loc + r.size;
+                let pixels = scene.pixels();
+                // Beside the right edge, above the bottom edge, and in the middle.
+                let (cx, cy) = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
+                for (x, y) in [(end.x - 4, cy), (cx, end.y - 4), (cx, cy)] {
+                    let rgb = rgb_at(&pixels, x, y);
+                    assert!(
+                        rgb.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 3),
+                        "{what}, frame {frame}, at {x}, {y} in {r:?}: {rgb:?} not {expected:?}"
+                    );
+                }
+                scene.frame();
+            }
+            run(&mut scene, &a, &b, 10, None);
+        }
     }
 }
 

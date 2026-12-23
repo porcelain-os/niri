@@ -50,6 +50,8 @@ upstream.
   maximized window gets the whole output right away, not first the space
   between the bar and the dock, so the app redraws once. Windows moved by the
   bar and the dock giving up or taking back their space glide too.
+  The part a growing window uncovers is solid from the first frame; only where
+  the old and the new picture overlap do they crossfade (`resize.frag`).
   `src/tests/porcelain_jitter.rs` measures every frame; run its ignored test
   with `--nocapture` to print them.
 - Dragging an edge moves only that edge. A top edge stops below the top bar.
