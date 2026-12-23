@@ -520,7 +520,7 @@ impl MappedLayer {
             surface,
             surface_off,
             surface_anim_scale,
-            self.blur_config,
+            self.blur_config.large(),
             radius,
             self.rules.background_effect,
             should_block_out,

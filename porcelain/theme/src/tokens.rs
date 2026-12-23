@@ -39,12 +39,15 @@ pub struct Palette {
     pub clear_tint: crate::Color,
     /// The light along the edge of windows and clear glass, as if lit from the top left: bright at the
     /// top left corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// Light mode has none: white outlines look odd there, and the shadow is enough.
     pub edge_start: crate::Color,
     /// The light along the edge of windows and clear glass, as if lit from the top left: bright at the
     /// top left corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// Light mode has none: white outlines look odd there, and the shadow is enough.
     pub edge_middle: crate::Color,
     /// The light along the edge of windows and clear glass, as if lit from the top left: bright at the
     /// top left corner, almost gone along the middle, a little brighter again at the bottom right.
+    /// Light mode has none: white outlines look odd there, and the shadow is enough.
     pub edge_end: crate::Color,
     /// The soft shadow around a window, right at its edge. It fades out over window.shadow-reach.
     pub window_shadow: crate::Color,
@@ -93,9 +96,9 @@ pub const LIGHT: Palette = Palette {
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
     solid: crate::Color::hex(0xF7F9FC),
     clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.28),
-    edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
-    edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.12),
-    edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.6),
+    edge_start: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
     window_shadow: crate::Color::hex(0x000000).with_alpha(0.16),
     line: crate::Color::hex(0x223149).with_alpha(0.1),
     track: crate::Color::hex(0x223149).with_alpha(0.16),
@@ -201,13 +204,25 @@ pub mod glass {
     /// The same in light mode, for how dark the blurred background may get.
     pub const LIGHT_HOLD_FROM: f64 = 0.2;
     /// The same in light mode, for how dark the blurred background may get.
-    pub const LIGHT_HOLD_MAX: f64 = 0.32;
+    pub const LIGHT_HOLD_MAX: f64 = 0.3;
     /// Clear glass has less tint, so in light mode it holds back more.
     pub const CLEAR_LIGHT_HOLD_FROM: f64 = 0.12;
     /// Clear glass has less tint, so in light mode it holds back more.
     pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.2;
     /// Fine grain over the blur, so the glass doesn't band.
     pub const NOISE: f64 = 0.02;
+    /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
+    /// color and more grain. Menus and the control center keep the blur above, so that words behind
+    /// them don't show through.
+    pub const LIGHT_BLUR_OFFSET: usize = 1;
+    /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
+    /// color and more grain. Menus and the control center keep the blur above, so that words behind
+    /// them don't show through.
+    pub const LIGHT_SATURATION: f64 = 1.5;
+    /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
+    /// color and more grain. Menus and the control center keep the blur above, so that words behind
+    /// them don't show through.
+    pub const LIGHT_NOISE: f64 = 0.08;
     /// The light along the edge of windows and clear glass: how wide it is, the angle it runs at
     /// (150 degrees is from the top left down to the bottom right), and how far in from both ends the
     /// faint middle starts.

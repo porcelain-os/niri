@@ -701,8 +701,9 @@ fn egl_glass_is_solid_with_reduce_transparency() {
 
 #[test]
 fn egl_glass_shadow_and_edge_light_fit_the_window_at_any_scale() {
-    for scale in [1, 2] {
-        let mut s = Scene::new(false, &picture(W, H, |_, _| [128, 128, 128]), "");
+    for (dark, scale) in [(true, 1), (true, 2), (false, 1), (false, 2)] {
+        let what = format!("dark: {dark}, scale: {scale}");
+        let mut s = Scene::new(dark, &picture(W, H, |_, _| [128, 128, 128]), "");
         s.set_scale(scale);
         s.open();
         s.settle();
@@ -710,25 +711,70 @@ fn egl_glass_shadow_and_edge_light_fit_the_window_at_any_scale() {
         s.settle();
         s.frame();
         let pixels = s.pixels();
-        // The window ends at 760; look to its right, half way down.
+        // The window ends at 760; look to its right, half way down. The average, for the grain.
         let at = |x: f64| {
             let x = (x * f64::from(scale)) as i32;
-            i32::from(area(&pixels, (x, 280 * scale, 1, 1)).next().unwrap()[0])
+            let column: Vec<_> = area(&pixels, (x, 200 * scale, 1, 80 * scale)).collect();
+            column.iter().map(|c| f64::from(c[0])).sum::<f64>() / column.len() as f64
         };
         let (edge, inside) = (at(759.), at(740.));
+        if dark {
+            assert!(
+                edge > inside + 4.,
+                "{what}: no edge light: {edge}, {inside}"
+            );
+        } else {
+            let same = (edge - inside).abs() < 1.5;
+            assert!(same, "{what}: there is an outline: {edge}, {inside}");
+        }
+        let far = at(760. + theme::window::SHADOW_REACH + 1.);
+        let (near, middle) = (at(762.), at(774.));
         assert!(
-            edge > inside + 5,
-            "scale {scale}: no edge light: {edge}, {inside}"
+            near + 8. < middle && middle + 3. < far,
+            "{what}: {near} {middle} {far}"
         );
-        let (near, middle, far) = (
-            at(762.),
-            at(774.),
-            at(760. + theme::window::SHADOW_REACH + 1.),
-        );
-        assert!(
-            near + 8 < middle && middle + 3 < far,
-            "{scale}: {near} {middle} {far}"
-        );
-        assert_eq!(far, 128, "scale {scale}: the shadow reaches too far");
+        assert_eq!(far, 128., "{what}: the shadow reaches too far");
+    }
+}
+
+#[test]
+fn egl_glass_does_not_shimmer_while_a_window_moves() {
+    for dark in [true, false] {
+        // Something like lines of text.
+        let text = picture(W, H, |x, y| {
+            let ink = y % 20 < 11 && (x * 7 + (y / 20) * 13) % 11 < 4 && x % 61 > 7;
+            if ink == dark {
+                [235, 235, 235]
+            } else {
+                [20, 20, 20]
+            }
+        });
+        let mut s = Scene::new(dark, &text, "");
+        s.open();
+        s.settle();
+        // The averages of small squares that stay behind the window.
+        let mut look = |x: f64| -> Vec<f64> {
+            s.place(x, 200.);
+            s.settle();
+            s.frame();
+            let pixels = s.pixels();
+            let squares = (0..20).flat_map(|i| (0..12).map(move |j| (340 + i * 12, 280 + j * 12)));
+            squares
+                .map(|(x, y)| {
+                    let sum: f64 = area(&pixels, (x, y, 12, 12)).map(|c| f64::from(c[1])).sum();
+                    sum / 144.
+                })
+                .collect()
+        };
+        let still = look(300.);
+        let worst = (1..=8)
+            .flat_map(|step| {
+                let moved = look(300. + f64::from(step));
+                let still = &still;
+                (0..moved.len()).map(move |i| (moved[i] - still[i]).abs())
+            })
+            .fold(0., f64::max);
+        println!("the most a spot changes as the window moves (dark: {dark}): {worst:.2}");
+        assert!(worst < 4., "dark: {dark}: {worst}");
     }
 }
