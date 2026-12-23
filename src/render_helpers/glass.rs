@@ -10,6 +10,9 @@
 //! - Never more than about a screenful is blurred in one frame. If more has changed, for example
 //!   behind thirty stacked windows, the rest keeps its picture and follows in the next frames. A
 //!   blurred picture a few hundredths of a second old can't be told apart; a stutter can.
+//! - A pane is blurred together with what is just outside of it. A blur that ends at the window's
+//!   edge makes too much of whatever happens to be right there: over a page of text, the edge would
+//!   light up and go dark again with every line it passes.
 //! - What is under a pane that is already glass gets no more color boost. Boosting it again with
 //!   every layer is what turned stacked windows neon.
 //!
@@ -87,6 +90,8 @@ struct Seen {
     transform: Transform,
     alpha: f32,
     opaque: Vec<Rect>,
+    /// The part of the geometry where something is drawn.
+    visible: Rect,
 }
 
 /// What glass needs to remember between the frames of one output.
@@ -109,6 +114,24 @@ struct Active {
 thread_local! {
     /// The frame being drawn.
     static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) };
+}
+
+thread_local! {
+    /// Whether [`Panes::begin`] is looking at the elements.
+    static PLANNING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// While true, glass elements say where they can be seen in their opaque regions: they cover more
+/// than that, and an element has no other way to say it through whatever it is wrapped in.
+pub fn is_planning() -> bool {
+    PLANNING.get()
+}
+
+/// How far outside of the glass its blur looks, in logical pixels: about as far as it reaches.
+pub fn margin(options: BlurOptions) -> f64 {
+    let reach = f64::from(1 << options.passes.clamp(2, 8)) * options.offset * 1.6;
+    // Whole pixels of the smaller pictures.
+    (reach / 8.).ceil() * 8.
 }
 
 fn active_pane(id: &Id) -> Option<Rc<Pane>> {
@@ -212,22 +235,25 @@ impl Panes {
             ..
         } = &mut *panes;
 
+        PLANNING.set(true);
         let now: Vec<Seen> = elements
             .iter()
             .map(|elem| {
                 let geometry = elem.geometry(scale);
                 let is_glass = elem.is_framebuffer_effect();
-                let opaque = if is_glass {
-                    Vec::new()
+                let regions = elem.opaque_regions(scale).into_iter();
+                let mut opaque: Vec<Rect> = regions
+                    .map(|mut rect| {
+                        rect.loc += geometry.loc;
+                        rect
+                    })
+                    .filter(|rect| !rect.is_empty())
+                    .collect();
+                let visible = if is_glass {
+                    let visible = opaque.drain(..).reduce(|a, b| a.merge(b));
+                    visible.unwrap_or_default()
                 } else {
-                    let regions = elem.opaque_regions(scale).into_iter();
-                    regions
-                        .map(|mut rect| {
-                            rect.loc += geometry.loc;
-                            rect
-                        })
-                        .filter(|rect| !rect.is_empty())
-                        .collect()
+                    geometry
                 };
                 Seen {
                     id: elem.id().clone(),
@@ -237,9 +263,11 @@ impl Panes {
                     transform: elem.transform(),
                     alpha: elem.alpha(),
                     opaque,
+                    visible,
                 }
             })
             .collect();
+        PLANNING.set(false);
 
         let found = match_up(seen, &now);
         // What was in the last frame and is gone or elsewhere in the stack, front to back.
@@ -255,7 +283,7 @@ impl Panes {
         let mut solid: Vec<Rect> = Vec::new();
         for (i, elem) in elements.iter().enumerate() {
             if elem.is_framebuffer_effect() {
-                let mut visible = Vec::from_iter(now[i].geometry.intersection(output));
+                let mut visible = Vec::from_iter(now[i].visible.intersection(output));
                 subtract(&mut visible, &solid);
                 hidden[i] = visible.is_empty();
             }
@@ -291,7 +319,7 @@ impl Panes {
             if let Some((j, _)) = before {
                 while let Some(k) = gone.last().copied().filter(|k| *k > j) {
                     gone.pop();
-                    add(&mut changed, seen[k].geometry);
+                    add(&mut changed, seen[k].visible);
                 }
             }
 
@@ -332,11 +360,11 @@ impl Panes {
                 }
                 if live || faded {
                     if let Some((_, before)) = before {
-                        add(&mut changed, before.geometry);
+                        add(&mut changed, before.visible);
                     }
-                    add(&mut changed, this.geometry);
+                    add(&mut changed, this.visible);
                 }
-                add(&mut glass, this.geometry);
+                add(&mut glass, this.visible);
             } else {
                 // What a solid surface covers can't be seen through the glass above it.
                 subtract(&mut changed, &this.opaque);
@@ -415,7 +443,7 @@ impl Frame {
         for seen in &self.panes.borrow().seen {
             if let Some(state) = states.states.get_mut(&seen.id) {
                 if hidden(state.presentation_state) {
-                    let mut visible = Vec::from_iter(seen.geometry.intersection(output));
+                    let mut visible = Vec::from_iter(seen.visible.intersection(output));
                     subtract(&mut visible, &opaque);
                     let area = visible.iter().map(|r| (r.size.w * r.size.h) as usize).sum();
                     if area > 0 {
@@ -460,7 +488,7 @@ pub fn blurred(id: &Id, cache: Option<&UserDataMap>) -> Option<GlesTexture> {
 /// Blurs what is drawn so far within `area` (in output coordinates, not reaching outside), for the
 /// glass `id`.
 ///
-/// `size` is how big the glass is unzoomed, in the framebuffer's orientation.
+/// `size` is how big that is unzoomed, in the framebuffer's orientation.
 pub fn blur_behind(
     frame: &mut GlesFrame<'_, '_>,
     id: &Id,
@@ -655,6 +683,7 @@ pub mod tests {
                 transform: Transform::Normal,
                 alpha: 1.,
                 opaque: Vec::new(),
+                visible: Rectangle::default(),
             })
             .collect()
     }

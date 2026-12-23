@@ -31,7 +31,11 @@ pub struct FramebufferEffect {
 pub struct FramebufferEffectElement {
     id: Id,
     commit: CommitCounter,
+    /// What is blurred. Porcelain: more than what is `visible`, so that the blur knows what is
+    /// just outside, too.
     geometry: Rectangle<f64, Logical>,
+    /// Porcelain: the part of `geometry` that is drawn.
+    visible: Rectangle<f64, Logical>,
     clip_geo: Rectangle<f64, Logical>,
     corner_radius: CornerRadius,
     subregion: Option<TransformedRegion>,
@@ -75,6 +79,13 @@ impl FramebufferEffect {
             .clip
             .unwrap_or((params.geometry, CornerRadius::default()));
 
+        let visible = params.geometry;
+        let margin = blur_options.map_or(0., glass::margin);
+        let geometry = Rectangle::new(
+            visible.loc - Point::from((margin, margin)),
+            visible.size + Size::from((margin, margin)).upscale(2.),
+        );
+
         let mut id = self.id.clone();
         if let Some(ns) = ns {
             id = id.namespaced(ns);
@@ -83,7 +94,8 @@ impl FramebufferEffect {
         FramebufferEffectElement {
             id,
             commit: self.commit,
-            geometry: params.geometry,
+            geometry,
+            visible,
             clip_geo,
             corner_radius,
             subregion: params.subregion,
@@ -173,6 +185,12 @@ impl Element for FramebufferEffectElement {
     }
 
     fn opaque_regions(&self, scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
+        if glass::is_planning() {
+            let mut rect = self.visible;
+            rect.loc -= self.geometry.loc;
+            return std::iter::once(rect.to_physical_precise_round(scale)).collect();
+        }
+
         if !glass::is_up_to_date(&self.id) || self.alpha < 1. || self.subregion.is_some() {
             return OpaqueRegions::default();
         }
@@ -189,7 +207,7 @@ impl Element for FramebufferEffectElement {
             let mut rect = clip;
             rect.loc += Point::from((x, y));
             rect.size -= Size::from((x, y)).upscale(2.);
-            let mut rect = rect.intersection(self.geometry)?;
+            let mut rect = rect.intersection(self.visible)?;
             rect.loc -= self.geometry.loc;
             Some(rect.to_physical_precise_down(scale))
         };
@@ -388,6 +406,16 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
         // Convert to subregion coordinates.
         let mut subregion_crop = src.to_logical(1., Transform::Normal, &src.size);
         subregion_crop.loc += self.geometry.loc;
+
+        // Porcelain: draw only the visible part of what was blurred.
+        let visible = {
+            let mut rect = self.visible;
+            rect.loc -= subregion_crop.loc;
+            let rect = rect.to_physical_precise_round(dst.size.to_f64() / subregion_crop.size);
+            let damage = damage.iter().filter_map(|d| d.intersection(rect));
+            damage.collect::<Vec<_>>()
+        };
+        let damage = &visible[..];
 
         // Porcelain: if the surface's region is made of rounded rects, draw each of them with
         // smooth corners. Otherwise, draw everything at once.

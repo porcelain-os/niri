@@ -52,6 +52,8 @@ pub struct Scene {
     panes: Rc<RefCell<Panes>>,
     dark: bool,
     scale: f64,
+    /// How many frames ago the texture was last drawn to, plus one; 0 if never.
+    age: usize,
     /// How many things in front of the wallpaper their apps believe to be hidden.
     pub hidden: usize,
 }
@@ -139,6 +141,7 @@ impl Scene {
             panes: Default::default(),
             dark,
             scale: 1.,
+            age: 1,
             hidden: 0,
         }
     }
@@ -167,8 +170,29 @@ impl Scene {
         window.surface.attach(Some(&buffer), 0, 0);
         window.set_size(660, 404);
         window.ack_last_and_commit();
+        window.recent_configures().for_each(drop);
         self.f.double_roundtrip(id);
         surface
+    }
+
+    /// Redraws a window at the size it was last asked to have, like its app would.
+    pub fn answer(&mut self, surface: &WlSurface) {
+        let id = self.id;
+        self.f.double_roundtrip(id);
+        let window = self.f.client(id).window(surface);
+        let (w, h) = match window.recent_configures().last().map(|c| c.size) {
+            None => return,
+            Some((0, 0)) => (660, 404),
+            Some(size) => size,
+        };
+        let tint = (palette(self.dark).glass_tint.a * 255.).round() as u8;
+        let pixels = vec![tint; (w * h * 4) as usize];
+        let buffer = self.f.client(id).picture_buffer(w, h, &pixels);
+        let window = self.f.client(id).window(surface);
+        window.surface.attach(Some(&buffer), 0, 0);
+        window.set_size(w as u16, h as u16);
+        window.ack_last_and_commit();
+        self.f.double_roundtrip(id);
     }
 
     pub fn settle(&mut self) {
@@ -247,6 +271,7 @@ impl Scene {
         let texture = &mut self.texture;
         let panes = &self.panes;
         let scale = Scale::from(self.scale);
+        let age = self.age;
         let mut waiting = false;
         let drawn = state
             .backend
@@ -261,7 +286,7 @@ impl Scene {
                 let mut target = renderer.bind(texture).unwrap();
                 let frame = Panes::begin(panes, renderer, &elements, (W, H).into(), scale);
                 let mut res = tracker
-                    .render_output(renderer, &mut target, 1, &elements, Color32F::BLACK)
+                    .render_output(renderer, &mut target, age, &elements, Color32F::BLACK)
                     .unwrap();
                 let drawn = res
                     .states
@@ -510,7 +535,7 @@ fn egl_glass_blurs_at_most_a_screenful_per_frame() {
 
     // Something is playing at the very back.
     let id = s.id;
-    let max = usize::try_from(W * H + 660 * 440).unwrap();
+    let max = usize::try_from(W * H + 740 * 520).unwrap();
     let show = |s: &mut Scene, level: u32| {
         let window = s.f.client(id).window(&back);
         let c = u32::MAX / 10 * level;
@@ -557,10 +582,10 @@ fn egl_glass_changes_behind_show_through() {
     // From back to front: a window, one over it and one elsewhere.
     let back = s.open();
     s.settle();
-    s.place(500., 300.);
+    s.place(400., 300.);
     s.open();
     s.settle();
-    s.place(560., 350.);
+    s.place(460., 350.);
     s.open();
     s.settle();
     s.place(1250., 40.);
@@ -776,5 +801,139 @@ fn egl_glass_does_not_shimmer_while_a_window_moves() {
             .fold(0., f64::max);
         println!("the most a spot changes as the window moves (dark: {dark}): {worst:.2}");
         assert!(worst < 4., "dark: {dark}: {worst}");
+    }
+}
+
+#[test]
+fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
+    // Lines like those of a page of text, and the same on their side.
+    let lines = |at: i32| if at % 20 < 9 { [235; 3] } else { [20; 3] };
+    let pages = [
+        picture(W, H, |_, y| lines(y)),
+        picture(W, H, |x, _| lines(x)),
+    ];
+    for dark in [true, false] {
+        for (page, sideways) in pages.iter().zip([false, true]) {
+            let mut s = Scene::new(dark, page, "");
+            s.open();
+            s.settle();
+            // How bright it is at the very edge, just inside and further in, at each step.
+            let mut seen: [Vec<f64>; 4] = Default::default();
+            for step in 0..20 {
+                let (x, y) = if sideways { (step, 0) } else { (0, step) };
+                let (x, y) = (300 + x, 200 + y);
+                s.place(f64::from(x), f64::from(y));
+                s.settle();
+                s.frame();
+                let pixels = s.pixels();
+                for (seen, depth) in seen.iter_mut().zip([0, 1, 4, 10]) {
+                    let strip = if sideways {
+                        (x + depth, y + 60, 1, 300)
+                    } else {
+                        (x + 40, y + depth, 300, 1)
+                    };
+                    let sum: f64 = area(&pixels, strip).map(|c| f64::from(c[1])).sum();
+                    seen.push(sum / 300.);
+                }
+            }
+            for (seen, depth) in seen.iter().zip([0, 1, 4, 10]) {
+                let least = seen.iter().copied().fold(f64::MAX, f64::min);
+                let most = seen.iter().copied().fold(0., f64::max);
+                println!(
+                    "dark: {dark}, sideways: {sideways}, {depth} px in: {least:.1} to {most:.1}"
+                );
+                assert!(
+                    most - least < 3.,
+                    "the edge pulsates (dark: {dark}, sideways: {sideways}, {depth} px in): \
+                     {least:.1} to {most:.1}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn egl_glass_partial_redraws_look_like_full_ones() {
+    let mut s = Scene::new(true, &wallpaper(true), "");
+    let new_texture = |s: &mut Scene| -> GlesTexture {
+        let backend = s.f.niri_state().backend.headless();
+        backend
+            .with_primary_renderer(|r| {
+                r.create_buffer(Fourcc::Abgr8888, Size::<i32, Buffer>::from((W, H)))
+                    .unwrap()
+            })
+            .unwrap()
+    };
+    // A real screen takes turns between a few buffers.
+    let mut others = std::collections::VecDeque::from([new_texture(&mut s), new_texture(&mut s)]);
+    let mut windows = Vec::new();
+    for i in 0..5 {
+        windows.push(s.open());
+        s.settle();
+        s.place(300. + f64::from(i) * 73.5, 150. + f64::from(i) * 61.25);
+    }
+    s.settle();
+
+    let mut seed = 7_u32;
+    let mut random = move |below: u32| {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) % below
+    };
+    let id = s.id;
+    let mut drawn = 0;
+    for step in 0..32 {
+        match step % 4 {
+            0 => {
+                let window = &windows[random(5) as usize];
+                let (x, y) = (random(640) as i32, random(380) as i32);
+                window.damage_buffer(x, y, 9, 18);
+                window.commit();
+                s.f.double_roundtrip(id);
+            }
+            1 => {
+                let (x, y) = (random(3000), random(3000));
+                s.place(300. + f64::from(x) / 10., 100. + f64::from(y) / 10.);
+            }
+            2 => {
+                // Some windows end up behind it, others are raised in front of it later.
+                let layout = &mut s.f.niri().layout;
+                let window = layout.focus().unwrap().window.clone();
+                layout.toggle_maximized(&window);
+                for surface in &windows {
+                    s.answer(surface);
+                }
+            }
+            _ => {
+                let layout = &mut s.f.niri().layout;
+                let nth = random(5) as usize;
+                let window = layout.windows().nth(nth).unwrap().1.window.clone();
+                layout.activate_window(&window);
+            }
+        }
+        s.settle();
+        loop {
+            let next = others.pop_front().unwrap();
+            others.push_back(std::mem::replace(&mut s.texture, next));
+            s.age = if drawn < 3 { 0 } else { 3 };
+            drawn += 1;
+            if !s.frame().waiting {
+                break;
+            }
+        }
+        let now = s.pixels();
+
+        // All of it afresh, elsewhere.
+        let spare = new_texture(&mut s);
+        let texture = std::mem::replace(&mut s.texture, spare);
+        let tracker = OutputDamageTracker::new((W, H), 1., Transform::Normal);
+        let tracker = std::mem::replace(&mut s.tracker, tracker);
+        let panes = std::mem::take(&mut s.panes);
+        s.age = 0;
+        while s.frame().waiting {}
+        let fresh = s.pixels();
+        (s.texture, s.tracker, s.panes) = (texture, tracker, panes);
+
+        let differ = now.iter().zip(&fresh).filter(|(a, b)| a.abs_diff(**b) > 3);
+        assert_eq!(differ.count(), 0, "step {step}");
     }
 }

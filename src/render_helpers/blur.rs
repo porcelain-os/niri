@@ -126,8 +126,8 @@ unsafe fn draw_step(
     for (key, value) in [
         (ffi::TEXTURE_MIN_FILTER, ffi::LINEAR),
         (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR),
-        (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
-        (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
+        (ffi::TEXTURE_WRAP_S, ffi::MIRRORED_REPEAT),
+        (ffi::TEXTURE_WRAP_T, ffi::MIRRORED_REPEAT),
     ] {
         gl.TexParameteri(ffi::TEXTURE_2D, key, value as i32);
     }
