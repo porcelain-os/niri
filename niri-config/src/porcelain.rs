@@ -11,7 +11,7 @@
 pub use porcelain_theme as theme;
 
 use crate::animations::Curve;
-use crate::appearance::Color;
+use crate::appearance::{Blur, Color, Hold};
 use crate::utils::{Flag, MergeWith};
 
 /// Porcelain OS appearance settings.
@@ -69,6 +69,20 @@ impl Porcelain {
             color(theme::DARK.desktop_bottom)
         } else {
             configured
+        }
+    }
+
+    /// The glass to use: it keeps text readable in light or dark mode. With Reduce transparency
+    /// there is none.
+    pub fn blur(&self, configured: Blur) -> Blur {
+        Blur {
+            off: configured.off || self.reduce_transparency,
+            hold: if self.dark_mode {
+                Hold::Bright
+            } else {
+                Hold::Dark
+            },
+            ..configured
         }
     }
 

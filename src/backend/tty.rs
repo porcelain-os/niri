@@ -51,7 +51,7 @@ use smithay::reexports::input::Libinput;
 use smithay::reexports::rustix::fs::OFlags;
 use smithay::reexports::wayland_protocols;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
-use smithay::utils::{DeviceFd, Transform};
+use smithay::utils::{DeviceFd, Scale, Transform};
 use smithay::wayland::dmabuf::{DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal};
 use smithay::wayland::drm_lease::{
     DrmLease, DrmLeaseBuilder, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
@@ -66,9 +66,12 @@ use crate::backend::OutputId;
 use crate::frame_clock::FrameClock;
 use crate::niri::{Niri, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
+use crate::render_helpers::glass::Panes;
 use crate::render_helpers::renderer::AsGlesRenderer;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
-use crate::utils::{get_monotonic_time, is_laptop_panel, logical_output, PanelOrientation};
+use crate::utils::{
+    get_monotonic_time, is_laptop_panel, logical_output, output_size, PanelOrientation,
+};
 
 const SUPPORTED_COLOR_FORMATS: [Fourcc; 4] = [
     Fourcc::Xrgb8888,
@@ -1927,10 +1930,27 @@ impl Tty {
             flags
         };
 
+        // Porcelain: find out which glass has to be blurred again.
+        let scale = Scale::from(output.current_scale().fractional_scale());
+        let glass = Panes::begin(
+            &niri.output_state[output].glass,
+            renderer.as_gles_renderer(),
+            &elements,
+            output_size(output).to_physical_precise_round(scale),
+            scale,
+        );
+        if glass.is_waiting() {
+            let output_state = niri.output_state.get_mut(output).unwrap();
+            output_state.unfinished_animations_remain = true;
+        }
+
         // Hand them over to the DRM.
         let drm_compositor = &mut surface.compositor;
         match drm_compositor.render_frame::<_, _>(&mut renderer, &elements, [0.; 4], flags) {
-            Ok(res) => {
+            Ok(mut res) => {
+                glass.reveal(&mut res.states);
+                drop(glass);
+
                 let needs_sync = res.needs_sync()
                     || self
                         .config

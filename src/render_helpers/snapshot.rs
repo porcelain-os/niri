@@ -6,6 +6,7 @@ use smithay::backend::renderer::element::{Kind, RenderElement};
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 
+use super::background_effect::LastGlass;
 use super::{render_to_encompassing_texture, ToRenderElement};
 use crate::render_helpers::{RenderCtx, RenderTarget};
 
@@ -30,6 +31,9 @@ pub struct RenderSnapshot<C, B> {
 
     /// Where the contents were blocked out from at the time of the snapshot.
     pub block_out_from: Option<BlockOutFrom>,
+
+    /// Porcelain: the glass behind the contents, which is not part of them.
+    pub glass: Option<LastGlass>,
 
     /// Visual size of the element at the point of the snapshot.
     pub size: Size<f64, Logical>,

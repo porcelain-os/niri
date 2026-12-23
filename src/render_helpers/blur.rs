@@ -7,7 +7,7 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::gles::{ffi, link_program, GlesError, GlesRenderer, GlesTexture};
 use smithay::backend::renderer::{ContextId, Renderer as _, Texture as _};
 use smithay::gpu_span_location;
-use smithay::utils::{Buffer, Size};
+use smithay::utils::{Buffer, Rectangle, Size};
 
 use crate::render_helpers::shaders::Shaders;
 
@@ -52,6 +52,8 @@ struct BlurProgramInternal {
     uniform_tex: ffi::types::GLint,
     uniform_half_pixel: ffi::types::GLint,
     uniform_offset: ffi::types::GLint,
+    /// Only in the down program.
+    uniform_saturation: ffi::types::GLint,
     attrib_vert: ffi::types::GLint,
 }
 
@@ -62,12 +64,14 @@ unsafe fn compile_program(gl: &ffi::Gles2, src: &str) -> Result<BlurProgramInter
     let tex = c"tex";
     let half_pixel = c"half_pixel";
     let offset = c"offset";
+    let saturation = c"saturation";
 
     Ok(BlurProgramInternal {
         program,
         uniform_tex: gl.GetUniformLocation(program, tex.as_ptr()),
         uniform_half_pixel: gl.GetUniformLocation(program, half_pixel.as_ptr()),
         uniform_offset: gl.GetUniformLocation(program, offset.as_ptr()),
+        uniform_saturation: gl.GetUniformLocation(program, saturation.as_ptr()),
         attrib_vert: gl.GetAttribLocation(program, vert.as_ptr()),
     })
 }
@@ -89,6 +93,131 @@ impl BlurProgram {
         renderer.with_context(move |gl| unsafe {
             gl.DeleteProgram(self.0.down.program);
             gl.DeleteProgram(self.0.up.program);
+        })
+    }
+}
+
+/// Porcelain: draws all of `src` onto `dst`, or only `parts` of it.
+unsafe fn draw_step(
+    gl: &ffi::Gles2,
+    program: &BlurProgramInternal,
+    src: &GlesTexture,
+    dst: &GlesTexture,
+    // The bigger half pixel of the two: the destination's going down, the source's going up.
+    pixel: Size<i32, Buffer>,
+    parts: Option<&[Rectangle<i32, Buffer>]>,
+) {
+    gl.FramebufferTexture2D(
+        ffi::DRAW_FRAMEBUFFER,
+        ffi::COLOR_ATTACHMENT0,
+        ffi::TEXTURE_2D,
+        dst.tex_id(),
+        0,
+    );
+    let size = dst.size();
+    gl.Viewport(0, 0, size.w, size.h);
+    gl.Uniform2f(
+        program.uniform_half_pixel,
+        0.5 / pixel.w as f32,
+        0.5 / pixel.h as f32,
+    );
+
+    gl.BindTexture(ffi::TEXTURE_2D, src.tex_id());
+    for (key, value) in [
+        (ffi::TEXTURE_MIN_FILTER, ffi::LINEAR),
+        (ffi::TEXTURE_MAG_FILTER, ffi::LINEAR),
+        (ffi::TEXTURE_WRAP_S, ffi::CLAMP_TO_EDGE),
+        (ffi::TEXTURE_WRAP_T, ffi::CLAMP_TO_EDGE),
+    ] {
+        gl.TexParameteri(ffi::TEXTURE_2D, key, value as i32);
+    }
+
+    match parts {
+        None => gl.DrawArrays(ffi::TRIANGLES, 0, 6),
+        Some(parts) => {
+            gl.Enable(ffi::SCISSOR_TEST);
+            for part in parts {
+                gl.Scissor(part.loc.x, part.loc.y, part.size.w, part.size.h);
+                gl.DrawArrays(ffi::TRIANGLES, 0, 6);
+            }
+            gl.Disable(ffi::SCISSOR_TEST);
+        }
+    }
+}
+
+impl BlurProgram {
+    /// Porcelain: blurs `src` for glass. `steps` are ever smaller textures; the result ends up in
+    /// the first one, so it is smaller than `src`.
+    ///
+    /// The colors get `saturation` times stronger, except within `calm`: there is glass there
+    /// already, and boosting it again with each layer would end in neon.
+    pub fn blur_glass<'a>(
+        &self,
+        renderer: &mut GlesRenderer,
+        src: &'a GlesTexture,
+        steps: impl Iterator<Item = &'a GlesTexture>,
+        offset: f32,
+        saturation: f32,
+        calm: &[Rectangle<i32, Buffer>],
+    ) -> Result<(), GlesError> {
+        let textures: Vec<&GlesTexture> = once(src).chain(steps).collect();
+        let all = Rectangle::from_size(textures[1].size());
+        let boosted = all.subtract_rects(calm.iter().copied());
+        let calm = all.subtract_rects(boosted.iter().copied());
+
+        renderer.with_profiled_context(gpu_span_location!("Blur::blur_glass"), |gl| unsafe {
+            gl.Disable(ffi::BLEND);
+            gl.Disable(ffi::SCISSOR_TEST);
+            gl.ActiveTexture(ffi::TEXTURE0);
+
+            let mut fbo = 0;
+            gl.GenFramebuffers(1, &mut fbo);
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, fbo);
+
+            let vertices: [f32; 12] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0];
+            gl.BindBuffer(ffi::ARRAY_BUFFER, 0);
+            let start = |program: &BlurProgramInternal| {
+                gl.UseProgram(program.program);
+                gl.Uniform1i(program.uniform_tex, 0);
+                gl.Uniform1f(program.uniform_offset, offset);
+                gl.EnableVertexAttribArray(program.attrib_vert as u32);
+                gl.VertexAttribPointer(
+                    program.attrib_vert as u32,
+                    2,
+                    ffi::FLOAT,
+                    ffi::FALSE,
+                    0,
+                    vertices.as_ptr().cast(),
+                );
+            };
+
+            let down = &self.0.down;
+            start(down);
+            for (i, pair) in textures.windows(2).enumerate() {
+                let (src, dst) = (pair[0], pair[1]);
+                if i == 0 && !calm.is_empty() {
+                    for (parts, saturation) in [(&boosted, saturation), (&calm, 1.)] {
+                        gl.Uniform1f(down.uniform_saturation, saturation);
+                        draw_step(gl, down, src, dst, dst.size(), Some(parts));
+                    }
+                } else {
+                    let saturation = if i == 0 { saturation } else { 1. };
+                    gl.Uniform1f(down.uniform_saturation, saturation);
+                    draw_step(gl, down, src, dst, dst.size(), None);
+                }
+            }
+            gl.DisableVertexAttribArray(down.attrib_vert as u32);
+
+            let up = &self.0.up;
+            start(up);
+            for pair in textures[1..].windows(2).rev() {
+                let (dst, src) = (pair[0], pair[1]);
+                draw_step(gl, up, src, dst, src.size(), None);
+            }
+            gl.DisableVertexAttribArray(up.attrib_vert as u32);
+
+            gl.BindFramebuffer(ffi::DRAW_FRAMEBUFFER, 0);
+            gl.DeleteFramebuffers(1, &fbo);
         })
     }
 }
@@ -215,6 +344,7 @@ impl Blur {
             gl.UseProgram(program.program);
             gl.Uniform1i(program.uniform_tex, 0);
             gl.Uniform1f(program.uniform_offset, options.offset as f32);
+            gl.Uniform1f(program.uniform_saturation, 1.);
 
             let vertices: [f32; 12] = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0];
             gl.EnableVertexAttribArray(program.attrib_vert as u32);

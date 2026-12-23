@@ -2,6 +2,7 @@ use std::cmp::max;
 use std::iter::zip;
 use std::rc::Rc;
 
+use niri_config::porcelain::theme;
 use niri_config::utils::MergeWith as _;
 use niri_config::{PresetSize, RelativeTo};
 use niri_ipc::{PositionChange, SizeChange, WindowLayout};
@@ -314,7 +315,39 @@ impl<W: LayoutElement> FloatingSpace<W> {
         !self.closing_windows.is_empty() || !self.closing_windows_behind.is_empty()
     }
 
+    /// Porcelain: a window's shadow fades out as a window above comes to cover it, so that the
+    /// shadows of windows stacked on top of each other don't add up to a black rim.
+    fn update_shadow_strengths(&mut self) {
+        let areas: Vec<_> = self
+            .tiles_with_offsets()
+            .map(|(tile, offset)| {
+                let shown = !tile.window().is_minimized();
+                let pos = offset + tile.render_offset();
+                shown.then(|| Rectangle::new(pos, tile.animated_tile_size()))
+            })
+            .collect();
+        for (i, tile) in self.tiles.iter_mut().enumerate() {
+            let Some(area) = areas[i] else {
+                continue;
+            };
+            let strength = areas[..i]
+                .iter()
+                .flatten()
+                .map(|above| {
+                    // How far this window sticks out from under the other one.
+                    let out = f64::max(above.loc.x - area.loc.x, above.loc.y - area.loc.y);
+                    let end = (area.loc + area.size) - (above.loc + above.size);
+                    let out = f64::max(out, f64::max(end.x, end.y));
+                    (out / theme::window::SHADOW_MERGE).clamp(0., 1.)
+                })
+                .fold(1., f64::min);
+            tile.set_shadow_strength(strength);
+        }
+    }
+
     pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
+        self.update_shadow_strengths();
+
         let active = self.active_window_id.clone();
         for (tile, offset) in self.tiles_with_offsets_mut() {
             let id = tile.window().id();
@@ -1262,8 +1295,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
             &self.closing_windows
         };
         for closing in closing_windows.iter().rev() {
-            let elem = closing.render(ctx.as_gles(), view_rect, scale);
-            push(elem.into());
+            closing.render(ctx.as_gles(), view_rect, scale, &mut |elem| {
+                push(elem.into())
+            });
         }
 
         let active = self.active_window_id.clone();

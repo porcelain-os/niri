@@ -1,0 +1,734 @@
+//! Porcelain: glass (real blur of what is behind a window).
+//!
+//! Draws real windows with a software renderer and checks the four things that make the glass good:
+//! stacked windows keep calm colors, text stays readable, many windows cost no more than a few, and
+//! a window looks the same before, while and after it is animated.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use niri_config::porcelain::theme;
+use niri_config::Config;
+use niri_ipc::PositionChange;
+use smithay::backend::allocator::Fourcc;
+use smithay::backend::renderer::damage::OutputDamageTracker;
+use smithay::backend::renderer::element::{Element, RenderElementPresentationState};
+use smithay::backend::renderer::gles::GlesTexture;
+use smithay::backend::renderer::{Bind as _, Color32F, ExportMem as _, Offscreen as _};
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
+use smithay::utils::{Buffer, Point, Rectangle, Scale, Size, Transform};
+use wayland_client::protocol::wl_surface::WlSurface;
+
+use super::client::{ClientId, LayerConfigureProps};
+use super::*;
+use crate::render_helpers::glass::tests::BLURRED;
+use crate::render_helpers::glass::Panes;
+use crate::render_helpers::{RenderCtx, RenderTarget};
+
+pub const W: i32 = 1920;
+pub const H: i32 = 1080;
+
+/// What a frame took to draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Work {
+    /// How many panes of glass were blurred.
+    pub blurs: usize,
+    /// How many pixels were blurred.
+    pub pixels: usize,
+    /// How many pixels everything that isn't covered has, one over the other.
+    pub drawn: usize,
+    /// Whether some glass is left for the next frame.
+    pub waiting: bool,
+}
+
+pub struct Scene {
+    pub f: Fixture,
+    pub id: ClientId,
+    texture: GlesTexture,
+    tracker: OutputDamageTracker,
+    panes: Rc<RefCell<Panes>>,
+    dark: bool,
+    scale: f64,
+    /// How many things in front of the wallpaper their apps believe to be hidden.
+    pub hidden: usize,
+}
+
+/// A picture of one color per pixel (red, green, blue).
+pub fn picture(w: i32, h: i32, color: impl Fn(i32, i32) -> [u8; 3]) -> Vec<u8> {
+    let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let [r, g, b] = color(x, y);
+            pixels.extend_from_slice(&[b, g, r, 255]);
+        }
+    }
+    pixels
+}
+
+/// A soft, colorful wallpaper.
+fn wallpaper(dark: bool) -> Vec<u8> {
+    let (from, to) = if dark {
+        ([16, 24, 60], [90, 40, 80])
+    } else {
+        ([250, 225, 235], [190, 215, 250])
+    };
+    picture(W, H, |x, y| {
+        let t = f64::from(x + y) / f64::from(W + H);
+        std::array::from_fn(|i| (f64::from(from[i]) * (1. - t) + f64::from(to[i]) * t) as u8)
+    })
+}
+
+impl Scene {
+    pub fn new(dark: bool, wallpaper: &[u8], extra_config: &str) -> Self {
+        let mut config = Config::parse_mem(&format!(
+            r#"
+            blur {{ passes 3; offset 3; noise 0.02; saturation {saturation}; }}
+            window-rule {{
+                geometry-corner-radius {radius}
+                clip-to-geometry true
+                background-effect {{ blur true; xray false; }}
+            }}
+            {extra_config}
+            "#,
+            saturation = theme::glass::SATURATION,
+            radius = theme::radius::WINDOW,
+        ))
+        .unwrap();
+        config.layout.floating_by_default = true;
+        config.porcelain.dark_mode = dark;
+        let mut f = Fixture::with_porcelain_config(config);
+        f.niri_state().backend.headless().add_renderer().unwrap();
+        f.add_output(1, (W as u16, H as u16));
+        let id = f.add_client();
+
+        let buffer = f.client(id).picture_buffer(W, H, wallpaper);
+        let layer = f
+            .client(id)
+            .create_layer(None, Layer::Background, "wallpaper");
+        let surface = layer.surface.clone();
+        layer.set_configure_props(LayerConfigureProps {
+            anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top | Anchor::Bottom),
+            size: Some((0, 0)),
+            exclusive_zone: Some(-1),
+            ..Default::default()
+        });
+        layer.commit();
+        f.roundtrip(id);
+        let layer = f.client(id).layer(&surface);
+        layer.surface.attach(Some(&buffer), 0, 0);
+        layer.set_size(W as u16, H as u16);
+        layer.ack_last_and_commit();
+        f.double_roundtrip(id);
+
+        let renderer = f.niri_state().backend.headless();
+        let texture = renderer
+            .with_primary_renderer(|r| {
+                r.create_buffer(Fourcc::Abgr8888, Size::<i32, Buffer>::from((W, H)))
+                    .unwrap()
+            })
+            .unwrap();
+        let tracker = OutputDamageTracker::new((W, H), 1., Transform::Normal);
+        Self {
+            f,
+            id,
+            texture,
+            tracker,
+            panes: Default::default(),
+            dark,
+            scale: 1.,
+            hidden: 0,
+        }
+    }
+
+    /// Opens a Terminal-like window: the tint over the blur, and a title bar.
+    pub fn open(&mut self) -> WlSurface {
+        let id = self.id;
+        let window = self.f.client(id).create_window();
+        let surface = window.surface.clone();
+        window.set_title("Terminal");
+        self.f
+            .client(id)
+            .state
+            .request_decoration(&surface, Mode::ServerSide);
+        self.f.client(id).window(&surface).commit();
+        self.f.roundtrip(id);
+
+        // Premultiplied white.
+        let tint = palette(self.dark).glass_tint;
+        let buffer = self.f.client(id).picture_buffer(
+            660,
+            404,
+            &[(tint.a * 255.).round() as u8; 660 * 404 * 4],
+        );
+        let window = self.f.client(id).window(&surface);
+        window.surface.attach(Some(&buffer), 0, 0);
+        window.set_size(660, 404);
+        window.ack_last_and_commit();
+        self.f.double_roundtrip(id);
+        surface
+    }
+
+    pub fn settle(&mut self) {
+        self.f.niri_complete_animations();
+        self.f.double_roundtrip(self.id);
+        self.f.niri_complete_animations();
+    }
+
+    /// Moves the focused window.
+    pub fn place(&mut self, x: f64, y: f64) {
+        self.f.niri().layout.move_floating_window(
+            None,
+            PositionChange::SetFixed(x),
+            PositionChange::SetFixed(y),
+            false,
+        );
+    }
+
+    /// Makes everything this many times bigger, like on a high-resolution display.
+    pub fn set_scale(&mut self, scale: i32) {
+        let output = self.f.niri_output(1);
+        let scale = smithay::output::Scale::Integer(scale);
+        output.change_current_state(None, None, Some(scale), None);
+        self.f.niri().output_resized(&output);
+        self.scale = output.current_scale().fractional_scale();
+        self.tracker = OutputDamageTracker::new((W, H), self.scale, Transform::Normal);
+        self.f.double_roundtrip(self.id);
+    }
+
+    /// Drags the focused window by its title bar; `each` is called after every step.
+    pub fn drag(&mut self, by: (f64, f64), steps: u32, mut each: impl FnMut(&mut Self)) {
+        let output = self.f.niri_output(1);
+        let layout = &mut self.f.niri().layout;
+        let workspace = layout.active_workspace().unwrap();
+        let window = workspace.active_window().unwrap().window.clone();
+        let (_, pos, _) = workspace.tiles_with_render_positions().next().unwrap();
+        let start = pos + Point::from((200., 18.));
+        assert!(layout.interactive_move_begin(window.clone(), &output, start));
+        let by = Point::from(by);
+        for step in 1..=steps {
+            let pos = start + by.upscale(f64::from(step));
+            let layout = &mut self.f.niri().layout;
+            layout.interactive_move_update(&window, by, output.clone(), pos);
+            each(self);
+        }
+        self.f.niri().layout.interactive_move_end(&window);
+    }
+
+    /// Stops the clock; returns the time.
+    pub fn stop_clock(&mut self) -> Duration {
+        let niri = self.f.niri();
+        niri.clock.set_rate(0.);
+        niri.clock.now()
+    }
+
+    /// Moves the stopped clock to `ms` after `start`.
+    pub fn at(&mut self, start: Duration, ms: u64) {
+        let clock = &mut self.f.niri().clock;
+        let step = start + Duration::from_millis(ms) - clock.now();
+        let real = clock.now_unadjusted();
+        clock.set_rate(1.);
+        clock.set_unadjusted(real + step);
+        let _ = clock.now();
+        clock.set_rate(0.);
+    }
+
+    /// Draws a frame, only what changed since the last one, like on a real screen.
+    pub fn frame(&mut self) -> Work {
+        BLURRED.set((0, 0));
+        let output = self.f.niri_output(1);
+        let state = self.f.niri_state();
+        state.niri.advance_animations();
+        state.niri.update_render_elements(Some(&output));
+        let niri = &state.niri;
+        let tracker = &mut self.tracker;
+        let texture = &mut self.texture;
+        let panes = &self.panes;
+        let scale = Scale::from(self.scale);
+        let mut waiting = false;
+        let drawn = state
+            .backend
+            .headless()
+            .with_primary_renderer(|renderer| {
+                let ctx = RenderCtx {
+                    renderer,
+                    target: RenderTarget::Output,
+                    xray: None,
+                };
+                let elements = niri.render_to_vec(ctx, &output, false);
+                let mut target = renderer.bind(texture).unwrap();
+                let frame = Panes::begin(panes, renderer, &elements, (W, H).into(), scale);
+                let mut res = tracker
+                    .render_output(renderer, &mut target, 1, &elements, Color32F::BLACK)
+                    .unwrap();
+                let drawn = res
+                    .states
+                    .states
+                    .values()
+                    .filter(|state| {
+                        !matches!(
+                            state.presentation_state,
+                            RenderElementPresentationState::Skipped
+                        )
+                    })
+                    .map(|state| state.visible_area)
+                    .sum();
+                waiting = frame.is_waiting();
+                frame.reveal(&mut res.states);
+                // The wallpaper is solid; nothing behind it can be seen.
+                let screen = Rectangle::from_size((W, H).into());
+                let geometry = |elem: &_| Element::geometry(elem, scale);
+                let last = elements.iter().position(|elem| geometry(elem) == screen);
+                self.hidden = elements[..=last.unwrap()]
+                    .iter()
+                    .filter(|elem| !res.states.element_was_presented(elem.id().clone()))
+                    .count();
+                drawn
+            })
+            .unwrap();
+        let (blurs, pixels) = BLURRED.get();
+        Work {
+            blurs,
+            pixels,
+            drawn,
+            waiting,
+        }
+    }
+
+    /// Forgets everything drawn so far.
+    pub fn start_over(&mut self) {
+        self.tracker = OutputDamageTracker::new((W, H), 1., Transform::Normal);
+        self.panes = Default::default();
+    }
+
+    /// The screen as red, green, blue, alpha.
+    pub fn pixels(&mut self) -> Vec<u8> {
+        let texture = &mut self.texture;
+        self.f
+            .niri_state()
+            .backend
+            .headless()
+            .with_primary_renderer(|renderer| {
+                let target = renderer.bind(texture).unwrap();
+                let rect = Rectangle::from_size(Size::<i32, Buffer>::from((W, H)));
+                let mapping = renderer
+                    .copy_framebuffer(&target, rect, Fourcc::Abgr8888)
+                    .unwrap();
+                renderer.map_texture(&mapping).unwrap().to_vec()
+            })
+            .unwrap()
+    }
+}
+
+/// The pixels of an area: x, y, width, height.
+fn area(pixels: &[u8], (x, y, w, h): (i32, i32, i32, i32)) -> impl Iterator<Item = [u8; 3]> + '_ {
+    (y..y + h).flat_map(move |y| {
+        (x..x + w).map(move |x| {
+            let i = ((y * W + x) * 4) as usize;
+            [pixels[i], pixels[i + 1], pixels[i + 2]]
+        })
+    })
+}
+
+fn palette(dark: bool) -> &'static theme::Palette {
+    if dark {
+        &theme::DARK
+    } else {
+        &theme::LIGHT
+    }
+}
+
+/// How far apart a color's strongest and weakest channels are.
+fn colorfulness(color: [u8; 3]) -> i32 {
+    i32::from(color.into_iter().max().unwrap()) - i32::from(color.into_iter().min().unwrap())
+}
+
+/// WCAG contrast of `text` (which may be see-through) on `background`.
+fn contrast(text: theme::Color, background: [u8; 3]) -> f64 {
+    let background = background.map(|c| f64::from(c) / 255.);
+    let a = f64::from(text.a);
+    let over = |t: f32, b: f64| f64::from(t) * a + b * (1. - a);
+    let text = [
+        over(text.r, background[0]),
+        over(text.g, background[1]),
+        over(text.b, background[2]),
+    ];
+    let luminance = |color: [f64; 3]| {
+        let [r, g, b] = color.map(|c| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(text), luminance(background));
+    (f64::max(a, b) + 0.05) / (f64::min(a, b) + 0.05)
+}
+
+/// Within a window placed at 600, 300: its title bar and body, away from the title and controls.
+const TITLE_BAR: (i32, i32, i32, i32) = (620, 304, 150, 20);
+const BODY: (i32, i32, i32, i32) = (620, 350, 600, 340);
+
+#[test]
+fn egl_glass_stacked_windows_keep_calm_colors() {
+    for dark in [true, false] {
+        let mut s = Scene::new(dark, &wallpaper(dark), "");
+        let mut one = 0;
+        for n in 1..=8 {
+            s.open();
+            s.settle();
+            s.place(600., 300.);
+            s.settle();
+            s.frame();
+            let most = area(&s.pixels(), BODY).map(colorfulness).max().unwrap();
+            if n == 1 {
+                one = most;
+                assert!(most > 10, "the wallpaper should shine through: {most}");
+            }
+            // Noise may add a little.
+            assert!(
+                most <= one + 6,
+                "{n} windows are more colorful than one (dark: {dark}): {most}, {one}"
+            );
+        }
+    }
+}
+
+#[test]
+fn egl_glass_text_is_readable_over_anything() {
+    type Page = (&'static str, fn(i32, i32) -> [u8; 3]);
+    let pages: [Page; 8] = [
+        ("white", |_, _| [255, 255, 255]),
+        ("black", |_, _| [0, 0, 0]),
+        ("blue", |_, _| [0, 0, 255]),
+        ("red", |_, _| [255, 0, 0]),
+        ("green", |_, _| [0, 255, 0]),
+        ("yellow", |_, _| [255, 255, 0]),
+        ("cyan", |_, _| [0, 255, 255]),
+        ("a page of big text", |x, y| {
+            let ink = (x / 40 + y / 60) % 2 == 0;
+            if ink {
+                [20, 20, 20]
+            } else {
+                [255, 255, 255]
+            }
+        }),
+    ];
+    for dark in [true, false] {
+        let palette = palette(dark);
+        for (name, page) in pages {
+            let mut s = Scene::new(dark, &picture(W, H, page), "");
+            s.open();
+            s.settle();
+            s.place(600., 300.);
+            s.settle();
+            s.frame();
+            let pixels = s.pixels();
+            for (part, rect) in [("title bar", TITLE_BAR), ("body", BODY)] {
+                for (kind, text) in [
+                    ("text", palette.text),
+                    ("secondary text", palette.secondary_text),
+                ] {
+                    // The average of a few pixels: noise isn't what one reads against.
+                    let colors: Vec<_> = area(&pixels, rect).collect();
+                    let worst = colors
+                        .chunks(10)
+                        .map(|some| {
+                            let sum = |i: usize| -> usize {
+                                some.iter().map(|c| usize::from(c[i])).sum()
+                            };
+                            let mean = |i| (sum(i) / some.len()) as u8;
+                            contrast(text, [mean(0), mean(1), mean(2)])
+                        })
+                        .fold(f64::MAX, f64::min);
+                    assert!(
+                        worst >= 4.5,
+                        "{kind} on the {part} over {name} (dark: {dark}): {worst:.2}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn egl_glass_many_windows_cost_no_more_than_a_few() {
+    let mut drags = Vec::new();
+    for below in [10, 90] {
+        let mut s = Scene::new(true, &wallpaper(true), "");
+        for i in 0..below {
+            s.open();
+            s.settle();
+            let (x, y) = ((i * 137) % 1200, 40 + (i * 89) % 560);
+            s.place(f64::from(x), f64::from(y));
+        }
+        s.open();
+        s.settle();
+        s.place(300., 200.);
+        s.settle();
+        s.frame();
+
+        // Nothing changes, nothing is blurred.
+        let rest = s.frame();
+        assert_eq!((rest.blurs, rest.waiting), (0, false));
+
+        // Picking it up takes it out of the stack; that settles in the first frames.
+        s.drag((14., 8.), 20, |s| {
+            let work = s.frame();
+            drags.push(work);
+        });
+        let steady = &drags[drags.len() - 12..];
+        // Only the window being dragged is blurred.
+        let calm = steady.iter().all(|w| (w.blurs, w.waiting) == (1, false));
+        assert!(calm, "over {below}: {steady:?}");
+    }
+    let most = |drags: &[Work]| drags.iter().map(|work| work.drawn).max().unwrap();
+    let (few, many) = (most(&drags[8..20]), most(&drags[28..]));
+    println!("pixels drawn while dragging over 10 and 90 windows: {few} and {many}");
+    // What is under other glass isn't even drawn.
+    assert!(many <= few + few / 2, "{few}, {many}");
+}
+
+#[test]
+fn egl_glass_blurs_at_most_a_screenful_per_frame() {
+    let mut s = Scene::new(true, &wallpaper(true), "");
+    let back = s.open();
+    s.settle();
+    s.place(500., 300.);
+    for i in 0..30 {
+        s.open();
+        s.settle();
+        s.place(500. + f64::from(i % 6) * 30., 300. + f64::from(i % 5) * 26.);
+    }
+    s.settle();
+    s.frame();
+    assert_eq!(s.frame().blurs, 0);
+
+    // Something is playing at the very back.
+    let id = s.id;
+    let max = usize::try_from(W * H + 660 * 440).unwrap();
+    let show = |s: &mut Scene, level: u32| {
+        let window = s.f.client(id).window(&back);
+        let c = u32::MAX / 10 * level;
+        let buffer = window
+            .spbm
+            .create_u32_rgba_buffer(c, c, c, u32::MAX, &window.qh, ());
+        window.surface.attach(Some(&buffer), 0, 0);
+        window.surface.damage_buffer(0, 0, 1, 1);
+        window.commit();
+        s.f.double_roundtrip(id);
+    };
+    for level in 0..10 {
+        show(&mut s, level);
+        let work = s.frame();
+        assert!(work.pixels <= max && work.waiting, "{work:?}");
+    }
+
+    // Then it stops: soon everything is right, and then nothing is drawn any more.
+    let mut frames = 0;
+    loop {
+        let work = s.frame();
+        assert!(work.pixels <= max, "{work:?}");
+        frames += 1;
+        if !work.waiting {
+            break;
+        }
+        assert!(frames < 20, "still not done");
+    }
+    println!("caught up after {frames} frames");
+    assert_eq!(s.frame().blurs, 0);
+
+    // The same as drawing it all afresh.
+    let now = s.pixels();
+    s.start_over();
+    s.frame();
+    let fresh = s.pixels();
+    let differ = now.iter().zip(&fresh).filter(|(a, b)| a.abs_diff(**b) > 2);
+    assert_eq!(differ.count(), 0);
+}
+
+#[test]
+fn egl_glass_changes_behind_show_through() {
+    let mut s = Scene::new(true, &wallpaper(true), "");
+    // From back to front: a window, one over it and one elsewhere.
+    let back = s.open();
+    s.settle();
+    s.place(500., 300.);
+    s.open();
+    s.settle();
+    s.place(560., 350.);
+    s.open();
+    s.settle();
+    s.place(1250., 40.);
+    s.settle();
+    s.frame();
+    assert_eq!(s.frame().blurs, 0);
+    // What is behind glass is still seen, so its app has to keep drawing.
+    assert_eq!(s.hidden, 0);
+    let spot = (800, 500, 200, 100);
+    let mean = |pixels: &[u8]| -> usize {
+        area(pixels, spot).flatten().map(usize::from).sum::<usize>() / (200 * 100 * 3)
+    };
+    let before = mean(&s.pixels());
+
+    // The one at the back turns black: only the one over it has to be blurred again.
+    let id = s.id;
+    let window = s.f.client(id).window(&back);
+    let buffer = window
+        .spbm
+        .create_u32_rgba_buffer(0, 0, 0, u32::MAX, &window.qh, ());
+    window.surface.attach(Some(&buffer), 0, 0);
+    window.surface.damage_buffer(0, 0, 1, 1);
+    window.commit();
+    s.f.double_roundtrip(id);
+    let work = s.frame();
+    assert_eq!(work.blurs, 1, "{work:?}");
+    let after = mean(&s.pixels());
+    assert!(after + 20 < before, "{before} -> {after}");
+}
+
+#[test]
+fn egl_glass_looks_the_same_while_a_window_opens_and_closes() {
+    for dark in [true, false] {
+        // Stripes behind it, so that it matters whether they are blurred.
+        let stripes = picture(W, H, |x, _| {
+            if x / 12 % 2 == 0 {
+                [30, 60, 160]
+            } else {
+                [230, 200, 220]
+            }
+        });
+        let animations = r#"
+            animations {
+                window-open {
+                    duration-ms 220
+                    curve "linear"
+                }
+                window-close {
+                    duration-ms 160
+                    curve "linear"
+                }
+            }
+        "#;
+        let mut s = Scene::new(dark, &stripes, animations);
+        s.frame();
+        let empty = s.pixels();
+
+        let start = s.stop_clock();
+        let window = s.open();
+        let mut frames = Vec::new();
+        for ms in (0..=400).step_by(10) {
+            s.at(start, ms);
+            s.frame();
+            frames.push(s.pixels());
+        }
+        s.settle();
+        s.frame();
+        let open = s.pixels();
+
+        let start = s.stop_clock();
+        let id = s.id;
+        let closing = s.f.client(id).window(&window);
+        closing.attach_null();
+        closing.commit();
+        s.f.double_roundtrip(id);
+        for ms in (0..=400).step_by(10) {
+            s.at(start, ms);
+            s.frame();
+            frames.push(s.pixels());
+        }
+        s.settle();
+        s.frame();
+        let closed = s.pixels();
+
+        let middle = (900, 520, 120, 60);
+        let mut part_way = [0, 0];
+        let half = frames.len() / 2;
+        for (i, frame) in frames.iter().enumerate() {
+            // A fade only ever shows something between the empty screen and the open window. Clear
+            // glass, or a blur of something else, falls outside of that.
+            for ((now, empty), open) in area(frame, middle)
+                .zip(area(&empty, middle))
+                .zip(area(&open, middle))
+            {
+                for c in 0..3 {
+                    let (from, to) = (empty[c].min(open[c]), empty[c].max(open[c]));
+                    assert!(
+                        now[c].saturating_add(8) >= from && now[c] <= to.saturating_add(8),
+                        "frame {i} (dark: {dark}): {now:?} isn't between {empty:?} and {open:?}"
+                    );
+                }
+            }
+            let differs = |other: &[u8]| {
+                area(frame, middle)
+                    .zip(area(other, middle))
+                    .any(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > 12))
+            };
+            part_way[i / half] += usize::from(differs(&empty) && differs(&open));
+        }
+        println!("frames part way through opening and closing: {part_way:?}");
+        assert!(part_way.iter().all(|n| *n >= 5), "no fades: {part_way:?}");
+        assert!(area(&closed, middle).eq(area(&empty, middle)));
+    }
+}
+
+#[test]
+fn egl_glass_is_solid_with_reduce_transparency() {
+    for dark in [true, false] {
+        let mut s = Scene::new(
+            dark,
+            &wallpaper(dark),
+            "porcelain { reduce-transparency true; }",
+        );
+        s.open();
+        let work = s.frame();
+        assert_eq!(work.blurs, 0);
+        s.settle();
+        s.place(600., 300.);
+        s.settle();
+        assert_eq!(s.frame().blurs, 0);
+        let pixels = s.pixels();
+        // One color, title bar and window alike.
+        let mut colors = area(&pixels, TITLE_BAR).chain(area(&pixels, BODY));
+        let first = colors.next().unwrap();
+        assert!(colors.all(|color| color == first));
+    }
+}
+
+#[test]
+fn egl_glass_shadow_and_edge_light_fit_the_window_at_any_scale() {
+    for scale in [1, 2] {
+        let mut s = Scene::new(false, &picture(W, H, |_, _| [128, 128, 128]), "");
+        s.set_scale(scale);
+        s.open();
+        s.settle();
+        s.place(100., 60.);
+        s.settle();
+        s.frame();
+        let pixels = s.pixels();
+        // The window ends at 760; look to its right, half way down.
+        let at = |x: f64| {
+            let x = (x * f64::from(scale)) as i32;
+            i32::from(area(&pixels, (x, 280 * scale, 1, 1)).next().unwrap()[0])
+        };
+        let (edge, inside) = (at(759.), at(740.));
+        assert!(
+            edge > inside + 5,
+            "scale {scale}: no edge light: {edge}, {inside}"
+        );
+        let (near, middle, far) = (
+            at(762.),
+            at(774.),
+            at(760. + theme::window::SHADOW_REACH + 1.),
+        );
+        assert!(
+            near + 8 < middle && middle + 3 < far,
+            "{scale}: {near} {middle} {far}"
+        );
+        assert_eq!(far, 128, "scale {scale}: the shadow reaches too far");
+    }
+}

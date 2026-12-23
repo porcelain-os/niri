@@ -1,19 +1,23 @@
 use std::sync::{Arc, Mutex};
 
+use niri_config::porcelain::theme::glass;
 use niri_config::CornerRadius;
+use smithay::backend::renderer::element::utils::{
+    Relocate, RelocateRenderElement, RescaleRenderElement,
+};
 use smithay::backend::renderer::gles::GlesRenderer;
-use smithay::utils::{Logical, Point, Rectangle, Scale};
+use smithay::utils::{Logical, Physical, Point, Rectangle, Scale};
 use smithay::wayland::compositor::{with_states, SurfaceData};
 use wayland_server::protocol::wl_surface::WlSurface;
 
-use crate::handlers::background_effect::get_cached_blur_region;
+use crate::handlers::background_effect::{get_cached_blur_region, get_cached_blur_shapes};
 use crate::niri_render_elements;
 use crate::render_helpers::blur::BlurOptions;
 use crate::render_helpers::damage::ExtraDamage;
 use crate::render_helpers::framebuffer_effect::{FramebufferEffect, FramebufferEffectElement};
 use crate::render_helpers::xray::{XrayElement, XrayPos};
 use crate::render_helpers::RenderCtx;
-use crate::utils::region::TransformedRegion;
+use crate::utils::region::{RoundedRect, TransformedRegion};
 use crate::utils::surface_geo;
 
 #[derive(Debug)]
@@ -48,7 +52,7 @@ impl Options {
 }
 
 /// Render-time parameters.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct RenderParams {
     /// Geometry of the background effect.
     pub geometry: Rectangle<f64, Logical>,
@@ -60,6 +64,8 @@ pub struct RenderParams {
     pub clip: Option<(Rectangle<f64, Logical>, CornerRadius)>,
     /// Scale to use for rounding to physical pixels.
     pub scale: f64,
+    /// Porcelain: how visible it is, for fades.
+    pub alpha: f32,
 }
 
 impl RenderParams {
@@ -180,11 +186,15 @@ impl BackgroundEffect {
         };
         let saturation = self.options.saturation.unwrap_or(saturation) as f32;
 
-        // Porcelain: offscreen (a window opening or fading) there is nothing behind the window
-        // to blur, so the glass looked clear until the animation ended and then snapped to
-        // blurred. Use the xray backdrop (the blurred wallpaper) there instead.
-        let xray = self.options.xray || (is_offscreen() && ctx.xray.is_some());
-        if xray {
+        // Porcelain: with Reduce transparency nothing is blurred.
+        if self.options.blur && !blur && noise == 0. && saturation == 1. {
+            return;
+        }
+
+        if self.options.xray {
+            if pass() == Pass::OnlyGlass {
+                return;
+            }
             let Some(xray) = ctx.xray else {
                 return;
             };
@@ -200,21 +210,52 @@ impl BackgroundEffect {
                 &mut |elem| push(elem.into()),
             );
         } else {
+            // Porcelain: offscreen (a window opening or fading) there is nothing behind the window
+            // to blur. The glass is drawn apart from the rest then, on the screen.
+            if pass() == Pass::Offscreen {
+                return;
+            }
+
             // Render non-xray effect.
+            let hold = if blur {
+                hold(self.blur_config.hold, params.subregion.is_some())
+            } else {
+                [0.; 3]
+            };
             let elem = self
                 .nonxray
-                .render(ns, params, blur_options, noise, saturation);
+                .render(ns, params, blur_options, noise, saturation, hold);
             push(elem.into());
         }
     }
 }
 
+/// Porcelain: the `hold` uniform of postprocess.frag.
+///
+/// `clear` is for surfaces that say themselves which parts are glass, like the control center:
+/// they may have less tint of their own.
+fn hold(hold: niri_config::Hold, clear: bool) -> [f32; 3] {
+    let hold = match hold {
+        niri_config::Hold::Nothing => [0.; 3],
+        niri_config::Hold::Bright => [1., glass::DARK_HOLD_FROM, glass::DARK_HOLD_MAX],
+        niri_config::Hold::Dark if clear => [
+            2.,
+            glass::CLEAR_LIGHT_HOLD_FROM,
+            glass::CLEAR_LIGHT_HOLD_MAX,
+        ],
+        niri_config::Hold::Dark => [2., glass::LIGHT_HOLD_FROM, glass::LIGHT_HOLD_MAX],
+    };
+    hold.map(|x| x as f32)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_params_for_tile(
     geometry: Rectangle<f64, Logical>,
     scale: f64,
     clip_to_geometry: bool,
     block_out: bool,
     blur_region: Option<Arc<Vec<Rectangle<i32, Logical>>>>,
+    blur_shapes: Option<Arc<Vec<RoundedRect>>>,
     surface_geo: Rectangle<f64, Logical>,
     surface_anim_scale: Scale<f64>,
 ) -> Option<RenderParams> {
@@ -244,6 +285,8 @@ fn render_params_for_tile(
                     rects,
                     scale: surface_anim_scale,
                     offset: surface_geo.loc,
+                    // Clipped to the window, its corners are what counts.
+                    shapes: blur_shapes.filter(|_| !clip),
                 });
 
                 surface_geo = surface_geo
@@ -262,6 +305,7 @@ fn render_params_for_tile(
         subregion,
         clip,
         scale,
+        alpha: 1.,
     })
 }
 
@@ -298,6 +342,7 @@ pub fn render_for_tile(
     radius: CornerRadius,
     effect: niri_config::BackgroundEffect,
     should_block_out: bool,
+    alpha: f32,
     xray_pos: XrayPos,
     push: &mut dyn FnMut(BackgroundEffectElement),
 ) {
@@ -306,6 +351,7 @@ pub fn render_for_tile(
         let mut background_effect = background_effect.0.lock().unwrap();
 
         let blur_region = get_cached_blur_region(states);
+        let blur_shapes = get_cached_blur_shapes(states);
         let has_blur_region = blur_region.as_ref().is_some_and(|r| !r.is_empty());
 
         background_effect.update_config(blur_config);
@@ -318,53 +364,176 @@ pub fn render_for_tile(
         let mut surface_geo = surface_geo(states).unwrap_or_default().to_f64();
         surface_geo.loc += surface_off;
 
-        let Some(params) = render_params_for_tile(
+        let Some(mut params) = render_params_for_tile(
             geometry,
             scale,
             clip_to_geometry,
             should_block_out,
             blur_region,
+            blur_shapes,
             surface_geo,
             surface_anim_scale,
         ) else {
             return;
         };
 
+        params.alpha = alpha;
+
         let xray_pos = xray_pos.offset(params.geometry.loc - geometry.loc);
         background_effect.render(ctx, ns, params, xray_pos, push);
     });
 }
 
-thread_local! {
-    /// Porcelain: whether elements are being rendered into an offscreen buffer.
-    static OFFSCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+/// Porcelain: the glass of a window or menu that is gone, to fade it out.
+#[derive(Debug)]
+pub struct LastGlass {
+    effect: BackgroundEffect,
+    params: RenderParams,
 }
 
-fn is_offscreen() -> bool {
-    OFFSCREEN.with(|offscreen| offscreen.get())
-}
+impl LastGlass {
+    /// Glass of this shape. `geometry` is relative to what it belongs to.
+    pub fn new(
+        blur_config: niri_config::Blur,
+        effect: niri_config::BackgroundEffect,
+        geometry: Rectangle<f64, Logical>,
+        radius: CornerRadius,
+        scale: f64,
+    ) -> Self {
+        let params = RenderParams {
+            geometry,
+            subregion: None,
+            clip: Some((geometry, radius)),
+            scale,
+            alpha: 1.,
+        };
+        Self::with_params(blur_config, effect, radius, params)
+    }
 
-/// Porcelain: marks rendering into an offscreen buffer while it lives.
-pub struct OffscreenGuard {
-    was: bool,
-}
-
-impl OffscreenGuard {
-    pub fn new() -> Self {
+    fn with_params(
+        blur_config: niri_config::Blur,
+        effect: niri_config::BackgroundEffect,
+        radius: CornerRadius,
+        params: RenderParams,
+    ) -> Self {
+        let mut background = BackgroundEffect::new();
+        background.update_config(blur_config);
+        background.update_render_elements(radius, effect, params.subregion.is_some());
         Self {
-            was: OFFSCREEN.with(|offscreen| offscreen.replace(true)),
+            effect: background,
+            params,
+        }
+    }
+
+    /// The glass of a surface drawn with [`render_for_tile()`], if it has any.
+    pub fn of_surface(
+        geometry: Rectangle<f64, Logical>,
+        scale: f64,
+        surface: &WlSurface,
+        surface_off: Point<f64, Logical>,
+        blur_config: niri_config::Blur,
+        radius: CornerRadius,
+        effect: niri_config::BackgroundEffect,
+    ) -> Option<Self> {
+        let params = with_states(surface, |states| {
+            let mut surface_geo = surface_geo(states).unwrap_or_default().to_f64();
+            surface_geo.loc += surface_off;
+            let region = get_cached_blur_region(states);
+            let shapes = get_cached_blur_shapes(states);
+            let anim_scale = Scale::from(1.);
+            render_params_for_tile(
+                geometry,
+                scale,
+                false,
+                false,
+                region,
+                shapes,
+                surface_geo,
+                anim_scale,
+            )
+        })?;
+        let glass = Self::with_params(blur_config, effect, radius, params);
+        (glass.effect.is_visible() && !glass.effect.options.xray).then_some(glass)
+    }
+
+    /// Draws it with what it belongs to at `location`.
+    pub fn render(
+        &self,
+        ctx: RenderCtx<GlesRenderer>,
+        location: Point<f64, Logical>,
+        alpha: f32,
+        push: &mut dyn FnMut(BackgroundEffectElement),
+    ) {
+        let mut params = self.params.clone();
+        params.alpha = alpha;
+        params.geometry.loc += location;
+        if let Some((clip, _)) = &mut params.clip {
+            clip.loc += location;
+        }
+        if let Some(region) = &mut params.subregion {
+            region.offset += location;
+        }
+        self.effect
+            .render(ctx, None, params, XrayPos::default(), push);
+    }
+}
+
+/// Porcelain: glass that moves, scales and fades along with an animated window or menu.
+pub type AnimatedGlass = RelocateRenderElement<RescaleRenderElement<BackgroundEffectElement>>;
+
+/// Scales `glass` by `zoom` around `origin`, then moves it by `shift`.
+pub fn animate_glass(
+    glass: BackgroundEffectElement,
+    origin: Point<i32, Physical>,
+    zoom: f64,
+    shift: Point<i32, Physical>,
+) -> AnimatedGlass {
+    let glass = RescaleRenderElement::from_element(glass, origin, zoom);
+    RelocateRenderElement::from_element(glass, shift, Relocate::Relative)
+}
+
+/// Porcelain: which part of a window is being drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Everything, onto the screen.
+    Normal,
+    /// Everything but the glass, into an offscreen buffer.
+    Offscreen,
+    /// Only the glass, behind what was drawn offscreen.
+    OnlyGlass,
+}
+
+thread_local! {
+    static PASS: std::cell::Cell<Pass> = const { std::cell::Cell::new(Pass::Normal) };
+}
+
+fn pass() -> Pass {
+    PASS.get()
+}
+
+/// Porcelain: marks a special way of drawing a window while it lives.
+pub struct PassGuard {
+    was: Pass,
+}
+
+impl PassGuard {
+    /// Drawing into an offscreen buffer: there is nothing behind the glass there.
+    pub fn offscreen() -> Self {
+        Self {
+            was: PASS.replace(Pass::Offscreen),
+        }
+    }
+
+    /// Drawing the glass that was left out offscreen.
+    pub fn only_glass() -> Self {
+        Self {
+            was: PASS.replace(Pass::OnlyGlass),
         }
     }
 }
 
-impl Default for OffscreenGuard {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Drop for OffscreenGuard {
+impl Drop for PassGuard {
     fn drop(&mut self) {
-        OFFSCREEN.with(|offscreen| offscreen.set(self.was));
+        PASS.set(self.was);
     }
 }

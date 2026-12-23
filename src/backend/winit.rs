@@ -18,14 +18,16 @@ use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_pre
 use smithay::reexports::winit::dpi::LogicalSize;
 use smithay::reexports::winit::platform::wayland::WindowAttributesExtWayland;
 use smithay::reexports::winit::window::Window;
+use smithay::utils::Scale;
 use smithay::wayland::dmabuf::{DmabufFeedbackBuilder, DmabufGlobal};
 use smithay::wayland::presentation::Refresh;
 
 use super::{IpcOutputMap, OutputId, RenderResult};
 use crate::niri::{Niri, RedrawState, State};
 use crate::render_helpers::debug::draw_damage;
+use crate::render_helpers::glass::Panes;
 use crate::render_helpers::{resources, shaders, RenderCtx, RenderTarget};
-use crate::utils::{get_monotonic_time, logical_output};
+use crate::utils::{get_monotonic_time, logical_output, output_size};
 
 pub struct Winit {
     config: Rc<RefCell<Config>>,
@@ -238,8 +240,22 @@ impl Winit {
             draw_damage(&mut output_state.debug_damage_tracker, &mut elements);
         }
 
+        // Porcelain: find out which glass has to be blurred again.
+        let scale = Scale::from(output.current_scale().fractional_scale());
+        let glass = Panes::begin(
+            &niri.output_state[output].glass,
+            self.backend.renderer(),
+            &elements,
+            output_size(output).to_physical_precise_round(scale),
+            scale,
+        );
+        if glass.is_waiting() {
+            let output_state = niri.output_state.get_mut(output).unwrap();
+            output_state.unfinished_animations_remain = true;
+        }
+
         // Hand them over to winit.
-        let res = {
+        let mut res = {
             let (renderer, mut framebuffer) = self.backend.bind().unwrap();
             // FIXME: currently impossible to call due to a mutable borrow.
             //
@@ -249,6 +265,9 @@ impl Winit {
                 .render_output(renderer, &mut framebuffer, age, &elements, [0.; 4])
                 .unwrap()
         };
+
+        glass.reveal(&mut res.states);
+        drop(glass);
 
         niri.update_primary_scanout_output(output, &res.states);
 
