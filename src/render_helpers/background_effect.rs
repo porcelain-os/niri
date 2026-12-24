@@ -244,6 +244,11 @@ fn hold(hold: niri_config::Hold, clear: bool) -> [f32; 3] {
             glass::CLEAR_LIGHT_HOLD_MAX,
         ],
         niri_config::Hold::Dark => [2., glass::LIGHT_HOLD_FROM, glass::LIGHT_HOLD_MAX],
+        niri_config::Hold::WindowDark => [
+            2.,
+            glass::WINDOW_LIGHT_HOLD_FROM,
+            glass::WINDOW_LIGHT_HOLD_MAX,
+        ],
     };
     hold.map(|x| x as f32)
 }

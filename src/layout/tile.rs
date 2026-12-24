@@ -291,7 +291,7 @@ impl<W: LayoutElement> Tile<W> {
         let mut title_bar = TitleBar::new(clock.clone());
         title_bar.update_config(options.porcelain, options.animations.off);
         let mut glass = BackgroundEffect::new();
-        glass.update_config(options.blur.large());
+        glass.update_config(options.blur.window());
 
         Self {
             window,
@@ -369,7 +369,7 @@ impl<W: LayoutElement> Tile<W> {
         // Porcelain: light/dark mode, Reduce transparency and blur settings.
         self.title_bar
             .update_config(self.options.porcelain, self.options.animations.off);
-        self.glass.update_config(self.options.blur.large());
+        self.glass.update_config(self.options.blur.window());
 
         self.window.update_config(self.options.blur);
     }
@@ -2196,7 +2196,7 @@ impl<W: LayoutElement> Tile<W> {
         let xray = glass.effect.xray != Some(false);
         (!xray && !self.options.porcelain.reduce_transparency).then(|| {
             LastGlass::new(
-                self.options.blur.large(),
+                self.options.blur.window(),
                 glass.effect,
                 glass.area,
                 glass.radius,
