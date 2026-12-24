@@ -802,6 +802,7 @@ impl<W: LayoutElement> Tile<W> {
                     xray: Some(false),
                     noise: None,
                     saturation: None,
+                    glass: None,
                 },
                 with_window: false,
             }),

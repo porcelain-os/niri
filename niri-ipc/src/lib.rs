@@ -131,6 +131,24 @@ pub enum Request {
     /// value again. If a value is bad, the reply is an error and nothing changes. Porcelain's
     /// settings daemon sends it from the user's settings.
     SetInput(InputSettings),
+    /// Porcelain: receive the shell's keys, such as volume and brightness (`shell-key` binds).
+    ///
+    /// The compositor replies with `Reply::Ok(Response::Handled)`, then sends a [`ShellMessage`]
+    /// per key press, one per line, and reads no further requests. As long as the connection is
+    /// open, the keys' own commands don't run: the client does what the key is for. If several are
+    /// connected, the newest gets the keys.
+    ShellKeys,
+}
+
+/// Porcelain: what niri sends after [`Request::ShellKeys`].
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub enum ShellMessage {
+    /// A key with a `shell-key` bind was pressed, or repeats while it's held.
+    ShellKey {
+        /// The name in the bind.
+        name: String,
+    },
 }
 
 /// Reply from niri to client.
@@ -1443,6 +1461,11 @@ pub struct Window {
     /// workspace.
     #[serde(default)]
     pub is_maximized: bool,
+    /// Porcelain: whether this window is fullscreen (or about to be).
+    ///
+    /// Windowed fullscreen doesn't count: such a window doesn't cover the screen.
+    #[serde(default)]
+    pub is_fullscreen: bool,
     /// Position- and size-related properties of the window.
     pub layout: WindowLayout,
     /// Timestamp when the window was most recently focused.

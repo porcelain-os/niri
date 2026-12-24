@@ -330,7 +330,7 @@ impl MappedLayer {
             self.scale,
             popup.wl_surface(),
             popup_geo.loc.upscale(-1).to_f64(),
-            self.blur_config,
+            effect.glass_config(self.blur_config, |blur| blur),
             popup_rules.geometry_corner_radius.unwrap_or_default(),
             effect,
         )
@@ -373,7 +373,7 @@ impl MappedLayer {
             surface,
             surface_off,
             surface_anim_scale,
-            self.blur_config,
+            effect.glass_config(self.blur_config, |blur| blur),
             popup_rules.geometry_corner_radius.unwrap_or_default(),
             effect,
             false,
@@ -520,7 +520,9 @@ impl MappedLayer {
             surface,
             surface_off,
             surface_anim_scale,
-            self.blur_config.large(),
+            self.rules
+                .background_effect
+                .glass_config(self.blur_config, niri_config::Blur::large),
             radius,
             self.rules.background_effect,
             should_block_out,

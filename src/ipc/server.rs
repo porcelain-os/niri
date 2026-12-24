@@ -32,6 +32,7 @@ use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer};
 
 use crate::backend::IpcOutputMap;
 use crate::input::pick_window_grab::PickWindowGrab;
+use crate::ipc::shell_keys::ShellKeys;
 use crate::layout::workspace::WorkspaceId;
 use crate::layout::LayoutElement as _;
 use crate::niri::State;
@@ -49,6 +50,8 @@ pub struct IpcServer {
     pub socket_path: Option<PathBuf>,
     event_streams: Rc<RefCell<Vec<EventStreamSender>>>,
     event_stream_state: Rc<RefCell<EventStreamState>>,
+    /// Porcelain: who gets the shell's keys.
+    pub shell_keys: ShellKeys,
 }
 
 struct ClientCtx {
@@ -57,6 +60,7 @@ struct ClientCtx {
     ipc_outputs: Arc<Mutex<IpcOutputMap>>,
     event_streams: Rc<RefCell<Vec<EventStreamSender>>>,
     event_stream_state: Rc<RefCell<EventStreamState>>,
+    shell_keys: ShellKeys,
 }
 
 struct EventStreamClient {
@@ -110,6 +114,7 @@ impl IpcServer {
             socket_path,
             event_streams: Rc::new(RefCell::new(Vec::new())),
             event_stream_state: Rc::new(RefCell::new(EventStreamState::default())),
+            shell_keys: ShellKeys::default(),
         })
     }
 
@@ -173,6 +178,7 @@ fn on_new_ipc_client(state: &mut State, stream: UnixStream) {
         ipc_outputs: state.backend.ipc_outputs(),
         event_streams: ipc_server.event_streams.clone(),
         event_stream_state: ipc_server.event_stream_state.clone(),
+        shell_keys: ipc_server.shell_keys.clone(),
     };
 
     let future = async move {
@@ -208,6 +214,7 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
             .map_err(|err| err.to_string());
         let requested_error = matches!(request, Ok(Request::ReturnError));
         let requested_event_stream = matches!(request, Ok(Request::EventStream));
+        let requested_shell_keys = matches!(request, Ok(Request::ShellKeys));
 
         let reply = match request {
             Ok(request) => process(&ctx, request).await,
@@ -224,6 +231,12 @@ async fn handle_client(ctx: ClientCtx, stream: Async<'static, UnixStream>) -> an
         serde_json::to_writer(&mut buf, &reply).context("error formatting reply")?;
         buf.push(b'\n');
         write.write_all(&buf).await.context("error writing reply")?;
+
+        // Porcelain
+        if requested_shell_keys {
+            let stream = read.into_inner().reunite(write).unwrap();
+            return ctx.shell_keys.listen(stream).await;
+        }
 
         if requested_event_stream {
             let (events_tx, events_rx) = async_channel::bounded(EVENT_STREAM_BUFFER_SIZE);
@@ -429,6 +442,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             });
             Response::Handled
         }
+        Request::ShellKeys => Response::Handled,
         Request::SetInput(settings) => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
@@ -538,7 +552,7 @@ fn make_ipc_window(
     layout: WindowLayout,
 ) -> niri_ipc::Window {
     // Read before with_toplevel_role: both lock the toplevel's state.
-    let is_maximized = mapped.pending_sizing_mode().is_maximized();
+    let sizing_mode = mapped.pending_sizing_mode();
     with_toplevel_role(mapped.toplevel(), |role| niri_ipc::Window {
         id: mapped.id().get(),
         title: role.title.clone(),
@@ -548,7 +562,8 @@ fn make_ipc_window(
         is_focused: mapped.is_focused(),
         is_floating: mapped.is_floating(),
         is_urgent: mapped.is_urgent(),
-        is_maximized,
+        is_maximized: sizing_mode.is_maximized(),
+        is_fullscreen: sizing_mode.is_fullscreen(),
         layout,
         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
     })
@@ -743,7 +758,8 @@ impl State {
             let workspace_id = ws_id.map(|id| id.get());
             let mut changed = ipc_win.workspace_id != workspace_id
                 || ipc_win.is_floating != mapped.is_floating()
-                || ipc_win.is_maximized != mapped.pending_sizing_mode().is_maximized();
+                || ipc_win.is_maximized != mapped.pending_sizing_mode().is_maximized()
+                || ipc_win.is_fullscreen != mapped.pending_sizing_mode().is_fullscreen();
 
             changed |= with_toplevel_role(mapped.toplevel(), |role| {
                 ipc_win.title != role.title || ipc_win.app_id != role.app_id

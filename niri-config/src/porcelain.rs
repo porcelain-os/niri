@@ -11,7 +11,7 @@
 pub use porcelain_theme as theme;
 
 use crate::animations::Curve;
-use crate::appearance::{Blur, Color, Hold};
+use crate::appearance::{BackgroundEffect, Blur, Color, Glass, Hold};
 use crate::utils::{Flag, MergeWith};
 
 /// Porcelain OS appearance settings.
@@ -83,6 +83,17 @@ impl Blur {
             blur.hold = Hold::WindowDark;
         }
         blur
+    }
+}
+
+impl BackgroundEffect {
+    /// The glass to draw: the one that a rule asks for, or else the `usual` one of the surface.
+    /// `blur` is the config's.
+    pub fn glass_config(&self, blur: Blur, usual: fn(Blur) -> Blur) -> Blur {
+        match self.glass {
+            Some(Glass::Window) => blur.window(),
+            None => usual(blur),
+        }
     }
 }
 
