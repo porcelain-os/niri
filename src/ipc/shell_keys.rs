@@ -55,6 +55,11 @@ impl ShellKeys {
         false
     }
 
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.listeners.borrow().len()
+    }
+
     /// Sends keys to this connection until it closes.
     pub async fn listen(&self, mut stream: Async<'static, UnixStream>) -> anyhow::Result<()> {
         let socket = stream.get_mut().try_clone();

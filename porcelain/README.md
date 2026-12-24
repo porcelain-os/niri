@@ -102,6 +102,16 @@ upstream.
 - People see the Super key as "Engine key" (the shortcut overview, also when a
   screen reader reads it). The name is in one place, `SUPER_KEY_NAME` in
   `src/porcelain.rs`. Configs, binds and IPC keep saying `Super`.
+- Keys for the shell, such as volume and brightness: the bind action
+  `shell-key "volume-up" "wpctl" "set-volume" ...` has a name and a command.
+  While a shell listens (the IPC request `ShellKeys`, on a connection of its
+  own), it gets the name, does what the key is for and shows it. Without one, or
+  if it hangs, niri runs the command, like `spawn`. Code:
+  `src/ipc/shell_keys.rs`, tests: `src/tests/porcelain_shell_keys.rs`.
+- Windows in the IPC also say `is_maximized` and `is_fullscreen`.
+- `glass "window"` in a `background-effect` gives a layer surface or a popup
+  the glass of windows (`Blur::window`) instead of its usual one; the shell's
+  key banners use it. Tests: `src/tests/porcelain_popup_glass.rs`.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
   client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no

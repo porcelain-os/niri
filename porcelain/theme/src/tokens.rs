@@ -1378,7 +1378,8 @@ pub mod dialog {
 }
 
 pub mod notice {
-    /// Notifications (a card at the top right), the small message with Undo, and the volume pop-up.
+    /// Notifications (a card at the top right), the small message with Undo, and the banner that shows what
+    /// a key changed: volume, microphone, brightness or keyboard language.
     pub const WIDTH: f64 = 324.0;
     /// How long a notification and a small message stay.
     pub const STAY_MS: u32 = 6000;
@@ -1390,14 +1391,22 @@ pub mod notice {
     pub const TOAST_BOTTOM: f64 = 36.0;
     /// How long a notification and a small message stay.
     pub const TOAST_PADDING: f64 = 14.0;
-    /// How long a notification and a small message stay.
+    /// The banner of a key: one pill of the windows' glass, round at the ends (radius.control), at the
+    /// bottom in the middle of the screen. It is this wide with a level; a language makes it as wide as it
+    /// needs, and the microphone is a circle.
     pub const VOLUME_WIDTH: f64 = 216.0;
-    /// How long a notification and a small message stay.
+    /// The banner of a key: one pill of the windows' glass, round at the ends (radius.control), at the
+    /// bottom in the middle of the screen. It is this wide with a level; a language makes it as wide as it
+    /// needs, and the microphone is a circle.
     pub const VOLUME_HEIGHT: f64 = 42.0;
-    /// How long a notification and a small message stay.
+    /// From the screen's bottom edge: above the dock, and in the same place while the dock is hidden.
     pub const VOLUME_BOTTOM: f64 = 96.0;
-    /// How long a notification and a small message stay.
+    /// Over a window that fills the whole screen, where the dock can't come: below a video's subtitles.
+    pub const VOLUME_BOTTOM_FULL_SCREEN: f64 = 24.0;
+    /// How long it stays after the last press.
     pub const VOLUME_STAY_MS: u32 = 1200;
+    /// A language's name is cut off after this.
+    pub const LANGUAGE_WIDEST: f64 = 180.0;
 }
 
 pub mod chip {

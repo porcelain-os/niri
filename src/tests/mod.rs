@@ -14,11 +14,13 @@ mod porcelain_design_values;
 mod porcelain_input;
 mod porcelain_jitter;
 mod porcelain_reach;
+mod porcelain_shell_keys;
 mod porcelain_stacking;
 // Porcelain: compositor-drawn title bars.
 mod porcelain_title_bars;
 // Porcelain: glass.
 mod porcelain_glass;
+mod porcelain_popup_glass;
 mod remove_output;
 mod transactions;
 mod window_opening;
