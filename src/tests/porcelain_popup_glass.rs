@@ -270,6 +270,34 @@ fn egl_glass_of_a_banner_has_its_shape() {
     }
 }
 
+/// The parts of a pill that surely cover what is behind it are thinner than a pixel, or nothing.
+#[test]
+fn egl_glass_of_a_banner_at_any_scale() {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        for w in [BANNER_H, 216, BANNER_W] {
+            let mut s = scene(false, r#"glass "window";"#);
+            s.set_scale(scale);
+            open_banner(&mut s, w);
+            s.settle();
+            draw(&mut s);
+            // What the glass covers counts once it's done.
+            for _ in 0..3 {
+                s.frame();
+            }
+            let pixels = s.pixels();
+            let middle = |pos: i32, size: i32| (f64::from(pos + size / 2) * scale) as i32;
+            let (x, y) = (middle(X, w), middle(Y, BANNER_H));
+            let i = ((y * W + x) * 4) as usize;
+            let wallpaper = stripes();
+            let behind = [wallpaper[i + 2], wallpaper[i + 1], wallpaper[i]];
+            assert!(
+                apart(pixel(&pixels, x, y), behind) > 3,
+                "{w} wide at {scale}"
+            );
+        }
+    }
+}
+
 /// It's the same glass while the banner fades out.
 #[test]
 fn egl_glass_of_a_closing_banner_stays_the_same() {
