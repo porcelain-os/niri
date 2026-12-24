@@ -85,6 +85,20 @@ upstream.
   daemon sends it from the user's settings. At startup niri reads them from the
   settings file itself (`src/porcelain.rs`), and the desktop's base color
   follows dark mode, so login never flashes the other mode.
+- Mouse, touchpad and keyboard settings: the IPC request `SetInput` lays them
+  over the config's `input {}` section, live, through config reloads, until niri
+  exits. Each request replaces the one before; what it leaves out has the
+  config's value. A bad value is answered with an error and changes nothing.
+  Trackpoints and trackballs follow the mouse. The layouts replace the config's
+  or the system's (locale1), and the shortcut to switch them any `grp:` option
+  there. niri handles Super+Space and Alt+Shift itself, because the keymap
+  options for them break other keys (Alt+Shift+Tab, Space with AltGr); Caps
+  Lock is a keymap option. Code: `src/porcelain_input.rs`, tests:
+  `src/tests/porcelain_input.rs`. One test needs root and /dev/uinput, because
+  it makes real devices for libinput:
+  `cargo test porcelain_input -- --ignored`.
+- Shortcuts with a letter work when no layout has Latin letters (only Greek or
+  Russian, for example): the US letter in the same place counts.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
   client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no

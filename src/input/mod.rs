@@ -150,6 +150,14 @@ impl State {
         let hide_exit_confirm_dialog =
             self.niri.exit_confirm_dialog.is_open() && should_hide_exit_confirm_dialog(&event);
 
+        // Porcelain
+        if matches!(
+            event,
+            InputEvent::PointerButton { .. } | InputEvent::PointerAxis { .. }
+        ) {
+            self.niri.input_settings.alt_shift.interrupt();
+        }
+
         let mut consumed_by_a11y = false;
         use InputEvent::*;
         match event {
@@ -431,6 +439,8 @@ impl State {
                 let modified = keysym.modified_sym();
                 let raw = keysym.raw_latin_sym_or_raw_current_sym();
                 let modifiers = modifiers_from_state(*mods);
+                // Porcelain: shortcuts work with a layout that has no Latin letters.
+                let raw = this.niri.input_settings.latin(raw, key_code);
 
                 // After updating XKB state from accessibility-grabbed keys, return right away and
                 // don't handle them.
@@ -506,6 +516,11 @@ impl State {
                     }
                 }
 
+                // Porcelain
+                if !is_inhibiting_shortcuts {
+                    this.switch_layout_on_alt_shift(raw, *mods, pressed);
+                }
+
                 if let Some(Keysym::space) = raw {
                     this.niri.screenshot_ui.set_space_down(pressed);
                 }
@@ -531,6 +546,14 @@ impl State {
                 };
 
                 if matches!(res, FilterResult::Forward) {
+                    // Porcelain: after the config's own binds.
+                    if pressed && !is_inhibiting_shortcuts {
+                        if let Some(bind) = this.super_space_bind(raw, modifiers) {
+                            this.niri.suppressed_keys.insert(key_code);
+                            return FilterResult::Intercept(Some(bind));
+                        }
+                    }
+
                     // If we didn't find any bind, try other hardcoded keys.
                     if this.niri.keyboard_focus.is_overview() && pressed {
                         if let Some(bind) = raw.and_then(|raw| hardcoded_overview_bind(raw, *mods))
@@ -3474,7 +3497,8 @@ impl State {
         let device_scroll_factor = {
             let config = self.niri.config.borrow();
             match source {
-                AxisSource::Wheel => config.input.mouse.scroll_factor,
+                // Porcelain: Continuous is a trackpoint, or a mouse scrolling with a button held.
+                AxisSource::Wheel | AxisSource::Continuous => config.input.mouse.scroll_factor,
                 AxisSource::Finger => config.input.touchpad.scroll_factor,
                 _ => None,
             }
