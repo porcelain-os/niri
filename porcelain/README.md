@@ -99,6 +99,9 @@ upstream.
   `cargo test porcelain_input -- --ignored`.
 - Shortcuts with a letter work when no layout has Latin letters (only Greek or
   Russian, for example): the US letter in the same place counts.
+- People see the Super key as "Engine key" (the shortcut overview, also when a
+  screen reader reads it). The name is in one place, `SUPER_KEY_NAME` in
+  `src/porcelain.rs`. Configs, binds and IPC keep saying `Super`.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
   client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no

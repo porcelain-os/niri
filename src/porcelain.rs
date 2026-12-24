@@ -1,7 +1,10 @@
-//! Porcelain: the user's saved appearance.
+//! Porcelain: the user's saved appearance, and the name of the Super key.
 
 use std::path::Path;
 use std::{env, fs, io};
+
+/// What the Super key is called wherever a person sees it. Configs, binds and IPC say `Super`.
+pub const SUPER_KEY_NAME: &str = "Engine key";
 
 /// The appearance in `~/.config/porcelain/settings.json`, which Porcelain's settings daemon sends
 /// through IPC (`Request::SetPorcelain`) once it runs. Read here so the first frame already has
