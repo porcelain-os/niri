@@ -15,6 +15,7 @@ use smithay::output::{Output, WeakOutput};
 use smithay::reexports::gbm::Format as Fourcc;
 use smithay::utils::{Scale, Transform};
 
+use crate::porcelain::SUPER_KEY_NAME;
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
@@ -502,7 +503,9 @@ fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
     if has_comp_mod {
         match mod_key {
             ModKey::Super => {
-                name.push_str("Super + ");
+                // Porcelain: the name people see.
+                name.push_str(SUPER_KEY_NAME);
+                name.push_str(" + ");
             }
             ModKey::Alt => {
                 name.push_str("Alt + ");
@@ -523,7 +526,9 @@ fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
     }
 
     if key.modifiers.contains(Modifiers::SUPER) && !(has_comp_mod && mod_key == ModKey::Super) {
-        name.push_str("Super + ");
+        // Porcelain
+        name.push_str(SUPER_KEY_NAME);
+        name.push_str(" + ");
     }
     if key.modifiers.contains(Modifiers::CTRL) && !(has_comp_mod && mod_key == ModKey::Ctrl) {
         name.push_str("Ctrl + ");
@@ -596,6 +601,8 @@ fn prettify_keysym_name(screen_reader: bool, name: &str) -> String {
         "Print" => "PrtSc",
         "Return" => "Enter",
         "space" => "Space",
+        // Porcelain
+        "Super_L" | "Super_R" => SUPER_KEY_NAME,
         _ => name,
     };
 
@@ -637,7 +644,7 @@ mod tests {
                 }"#,
                 Action::Screenshot(true, None),
             ),
-            @" Super + P : Take a Screenshot"
+            @" Engine key + P : Take a Screenshot"
         );
 
         // Custom title.
@@ -648,7 +655,7 @@ mod tests {
                 }"#,
                 Action::Screenshot(true, None),
             ),
-            @" Super + P : Hello"
+            @" Engine key + P : Hello"
         );
 
         // Prefer first bind.
@@ -660,7 +667,7 @@ mod tests {
                 }"#,
                 Action::Screenshot(true, None),
             ),
-            @" Super + P : Take a Screenshot"
+            @" Engine key + P : Take a Screenshot"
         );
 
         // Prefer bind with custom title.
@@ -684,7 +691,7 @@ mod tests {
                 }"#,
                 Action::Screenshot(true, None),
             ),
-            @" Super + P : First"
+            @" Engine key + P : First"
         );
 
         // Any bind with null title hides it.
@@ -708,7 +715,32 @@ mod tests {
                 }"#,
                 Action::Screenshot(true, None),
             ),
-            @" Super + P : Hello"
+            @" Engine key + P : Hello"
         );
+    }
+
+    /// Porcelain: the Super key has the same name whichever way a bind has it, on screen and to a
+    /// screen reader.
+    #[test]
+    fn super_is_the_engine_key() {
+        let config = Config::parse_mem(
+            r#"binds {
+                Mod+Ctrl+P { screenshot; }
+                Super+Alt+P { screenshot-screen; }
+                Mod+Super+P { screenshot-window; }
+                Alt+Super_L { toggle-overview; }
+            }"#,
+        )
+        .unwrap();
+        for screen_reader in [false, true] {
+            let name =
+                |mod_key, bind: usize| key_name(screen_reader, mod_key, &config.binds.0[bind].key);
+            assert_eq!(name(ModKey::Super, 0), "Engine key + Ctrl + P");
+            assert_eq!(name(ModKey::Super, 1), "Engine key + Alt + P");
+            assert_eq!(name(ModKey::Super, 2), "Engine key + P");
+            assert_eq!(name(ModKey::Super, 3), "Alt + Engine key");
+            assert_eq!(name(ModKey::Alt, 0), "Alt + Ctrl + P");
+            assert_eq!(name(ModKey::Alt, 1), "Engine key + Alt + P");
+        }
     }
 }

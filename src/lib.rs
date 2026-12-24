@@ -17,6 +17,7 @@ pub mod layer;
 pub mod layout;
 pub mod niri;
 pub mod porcelain;
+pub mod porcelain_input;
 pub mod protocols;
 pub mod render_helpers;
 pub mod rubber_band;

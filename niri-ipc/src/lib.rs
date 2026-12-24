@@ -124,6 +124,13 @@ pub enum Request {
     /// It applies over the config's `porcelain {}` section until niri exits, and stays through
     /// config reloads. Porcelain's settings daemon sends it from the user's settings.
     SetPorcelain(Porcelain),
+    /// Porcelain: set the mouse, touchpad and keyboard settings.
+    ///
+    /// They apply over the config's `input {}` section until niri exits, and stay through config
+    /// reloads. Each request replaces the one before: whatever it leaves out has the config's
+    /// value again. If a value is bad, the reply is an error and nothing changes. Porcelain's
+    /// settings daemon sends it from the user's settings.
+    SetInput(InputSettings),
 }
 
 /// Reply from niri to client.
@@ -183,6 +190,94 @@ pub struct Porcelain {
     pub reduce_transparency: bool,
     /// Replace scaling, sliding and settling with plain fades.
     pub reduce_motion: bool,
+}
+
+/// Porcelain: the mouse, touchpad and keyboard settings. `None` means the config's value.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct InputSettings {
+    /// Mice, trackpoints and trackballs.
+    pub mouse: Option<MouseSettings>,
+    /// Touchpads.
+    pub touchpad: Option<TouchpadSettings>,
+    /// The keyboard.
+    pub keyboard: Option<KeyboardSettings>,
+}
+
+/// Porcelain: settings for mice, trackpoints and trackballs.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct MouseSettings {
+    /// Contents follow the wheel's direction.
+    pub natural_scroll: Option<bool>,
+    /// Pointer speed, from -1 (slowest) to 1 (fastest).
+    pub speed: Option<f64>,
+    /// Scrolling speed as a factor, from 0.1 to 10.
+    pub scroll_speed: Option<f64>,
+    /// Swap the left and the right button.
+    pub left_handed: Option<bool>,
+}
+
+/// Porcelain: settings for touchpads.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct TouchpadSettings {
+    /// Contents follow the fingers.
+    pub natural_scroll: Option<bool>,
+    /// Pointer speed, from -1 (slowest) to 1 (fastest).
+    pub speed: Option<f64>,
+    /// Scrolling speed as a factor, from 0.1 to 10.
+    pub scroll_speed: Option<f64>,
+    /// Swap the left and the right button.
+    pub left_handed: Option<bool>,
+    /// A tap is a click.
+    pub tap_to_click: Option<bool>,
+    /// Ignore the touchpad while typing.
+    pub ignore_while_typing: Option<bool>,
+}
+
+/// Porcelain: settings for the keyboard.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct KeyboardSettings {
+    /// One to four layouts. `None` keeps the config's, or the system's.
+    pub layouts: Option<Vec<KeyboardLayout>>,
+    /// What switches to the next layout, when there are two or more.
+    pub switch_shortcut: Option<LayoutSwitchShortcut>,
+    /// How long a key is held before it repeats, from 100 to 5000 milliseconds.
+    pub repeat_delay: Option<u16>,
+    /// How often a held key repeats, from 0 (never) to 100 times a second.
+    pub repeat_rate: Option<u8>,
+}
+
+/// Porcelain: a keyboard layout, by its names in xkeyboard-config.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct KeyboardLayout {
+    /// The layout, such as `us`.
+    pub layout: String,
+    /// The variant, such as `intl`, or empty.
+    #[serde(default)]
+    pub variant: String,
+}
+
+/// Porcelain: what switches to the next keyboard layout.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutSwitchShortcut {
+    /// Super+Space.
+    SuperSpace,
+    /// Alt and Shift pressed and let go with nothing else in between.
+    AltShift,
+    /// Caps Lock. Shift+Caps Lock is the real Caps Lock then.
+    CapsLock,
+    /// Nothing.
+    None,
 }
 
 /// Overview information.

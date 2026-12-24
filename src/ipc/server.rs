@@ -429,6 +429,15 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             });
             Response::Handled
         }
+        Request::SetInput(settings) => {
+            let (tx, rx) = async_channel::bounded(1);
+            ctx.event_loop.insert_idle(move |state| {
+                let _ = tx.send_blocking(state.set_input(settings));
+            });
+            let result = rx.recv().await;
+            result.map_err(|_| String::from("error setting the input settings"))??;
+            Response::Handled
+        }
         Request::FocusedOutput => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {

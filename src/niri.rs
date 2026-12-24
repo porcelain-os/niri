@@ -50,7 +50,7 @@ use smithay::input::pointer::{
     CursorIcon, CursorImageStatus, CursorImageSurfaceData, Focus,
     GrabStartData as PointerGrabStartData, MotionEvent,
 };
-use smithay::input::{Seat, SeatState};
+use smithay::input::{Seat, SeatHandler, SeatState};
 use smithay::output::{self, Output, OutputModeSource, PhysicalProperties, Subpixel, WeakOutput};
 use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
@@ -206,6 +206,10 @@ pub struct Niri {
     /// Porcelain: the appearance set through IPC (`Request::SetPorcelain`), over the config's
     /// `porcelain {}` section.
     pub porcelain_override: Option<niri_config::Porcelain>,
+
+    /// Porcelain: the input settings set through IPC (`Request::SetInput`), over the config's
+    /// `input {}` section.
+    pub input_settings: crate::porcelain_input::InputSettings,
 
     pub event_loop: LoopHandle<'static, State>,
     pub scheduler: Scheduler<()>,
@@ -1388,7 +1392,7 @@ impl State {
     }
 
     /// Loads the xkb keymap from a file config setting.
-    fn set_xkb_file(&mut self, xkb_file: String) -> anyhow::Result<()> {
+    pub fn set_xkb_file(&mut self, xkb_file: String) -> anyhow::Result<()> {
         let xkb_file = PathBuf::from(xkb_file);
         let xkb_file = expand_home(&xkb_file)
             .context("failed to expand ~")?
@@ -1435,6 +1439,11 @@ impl State {
         if mods_state.num_lock != num_lock {
             mods_state.num_lock = num_lock;
             keyboard.set_modifier_state(mods_state);
+
+            // Porcelain: the app and the keyboard's light were just told that it's off.
+            keyboard.advertise_modifier_state(self);
+            let seat = self.niri.seat.clone();
+            SeatHandler::led_state_changed(self, &seat, keyboard.led_state());
         }
     }
 
@@ -1463,6 +1472,8 @@ impl State {
         config.layout.background_color = config
             .porcelain
             .background_color(config.layout.background_color);
+        // Porcelain: so do the input settings.
+        self.niri.input_settings.lay_over(&mut config.input);
 
         // Porcelain: light and dark crossfade, and so does Reduce transparency.
         use niri_config::porcelain::theme;
@@ -1663,7 +1674,9 @@ impl State {
         drop(old_config);
 
         // Now with a &mut self we can reload the xkb config.
-        if let Some(mut xkb) = reload_xkb {
+        if let Some(xkb) = reload_xkb {
+            // Porcelain: with the layouts and the shortcut set through IPC.
+            let mut xkb = self.niri.xkb_with_settings(&xkb);
             let mut set_xkb_config = true;
 
             // It's fine to .take() the xkb file, as this is a
@@ -2266,7 +2279,7 @@ impl State {
         let Locale1ToNiri::XkbChanged(xkb) = msg;
 
         trace!("locale1 xkb settings changed: {xkb:?}");
-        let xkb = self.niri.xkb_from_locale1.insert(xkb);
+        self.niri.xkb_from_locale1 = Some(xkb);
 
         {
             let config = self.niri.config.borrow();
@@ -2276,7 +2289,8 @@ impl State {
             }
         }
 
-        let xkb = xkb.clone();
+        // Porcelain: with the layouts and the shortcut set through IPC.
+        let xkb = self.niri.xkb_with_settings(&Xkb::default());
         self.set_xkb_config(xkb.to_xkb_config());
         self.ipc_keyboard_layouts_changed();
     }
@@ -2552,6 +2566,7 @@ impl Niri {
             config_file_output_config,
             config_file_watcher: None,
             porcelain_override: None,
+            input_settings: Default::default(),
 
             event_loop,
             scheduler,
