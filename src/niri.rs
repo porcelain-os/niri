@@ -4742,6 +4742,14 @@ impl Niri {
 
             // Render.
             res = backend.render(self, output, target_presentation_time);
+
+            if res == RenderResult::Submitted {
+                for surface in layer_map_for_output(output).layers() {
+                    if let Some(mapped) = self.mapped_layer_surfaces.get(surface) {
+                        mapped.popups_presented(target_presentation_time);
+                    }
+                }
+            }
         }
 
         let is_locked = self.is_locked();

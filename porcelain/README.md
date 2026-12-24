@@ -112,6 +112,9 @@ upstream.
 - `glass "window"` in a `background-effect` gives a layer surface or a popup
   the glass of windows (`Blur::window`) instead of its usual one; the shell's
   key banners use it. Tests: `src/tests/porcelain_popup_glass.rs`.
+- Menus and banners (popups of layer surfaces) fade and grow in, and fade out.
+  At the `debug` log level (the default), niri logs when each one got on the
+  screen and how long it stayed: `popup of porcelain-banner on screen ...`.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test
   client in `src/tests/client.rs` can ask for decorations.
 - Defaults: no focus ring (the design deck has no window outline) and no

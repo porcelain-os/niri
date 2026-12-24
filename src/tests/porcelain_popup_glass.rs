@@ -125,6 +125,15 @@ fn open_layer(s: &mut Scene, namespace: &str, w: i32, h: i32) -> WlSurface {
 /// Opens a see-through banner, `w` wide, the way the shell does: a popup of an invisible layer
 /// surface, with room for a shadow outside its window geometry.
 fn open_banner(s: &mut Scene, w: i32) -> (XdgPopup, XdgSurface, WlSurface) {
+    let banner = map_banner(s, w);
+    // It begins to open with the first frame that has it.
+    let start = s.stop_clock();
+    s.frame();
+    s.at(start, 1000);
+    banner
+}
+
+fn map_banner(s: &mut Scene, w: i32) -> (XdgPopup, XdgSurface, WlSurface) {
     let parent = open_layer(s, "porcelain-banner", 1, 1);
     let id = s.id;
     let (full_w, full_h) = (w + 2 * SHADOW, BANNER_H + 2 * SHADOW);
@@ -150,12 +159,29 @@ fn open_banner(s: &mut Scene, w: i32) -> (XdgPopup, XdgSurface, WlSurface) {
     surface.attach(Some(&buffer), 0, 0);
     surface.commit();
     s.f.double_roundtrip(id);
-
-    // It begins to open with the first frame that has it.
-    let start = s.stop_clock();
-    s.frame();
-    s.at(start, 1000);
     (popup, xdg_surface, surface)
+}
+
+/// The frame that begins to open a banner is still see-through. On a still screen, niri has to
+/// ask for the next one by itself: the shell draws the banner only once.
+#[test]
+fn a_banner_opens_on_a_still_screen() {
+    let mut s = scene(false, r#"glass "window";"#);
+    s.settle();
+    let animating = |s: &mut Scene| {
+        let output = s.f.niri_output(1);
+        s.f.niri().output_state[&output].unfinished_animations_remain
+    };
+    assert!(!animating(&mut s));
+
+    let start = s.stop_clock();
+    map_banner(&mut s, BANNER_W);
+    assert!(animating(&mut s), "nothing draws the banner's next frame");
+
+    s.at(start, 1000);
+    s.f.niri().queue_redraw_all();
+    s.f.double_roundtrip(s.id);
+    assert!(!animating(&mut s), "nothing moves once it's open");
 }
 
 /// Draws the screen from scratch.
