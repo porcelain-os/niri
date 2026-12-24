@@ -61,7 +61,7 @@ pub const fn color(color: theme::Color) -> Color {
 }
 
 impl Blur {
-    /// The glass of windows, the top bar and the dock: clearer in light mode. Menus keep the strong
+    /// The glass of the top bar and the dock: clearer in light mode. Menus keep the strong
     /// blur, so that words behind them don't show through.
     pub fn large(self) -> Self {
         if self.hold != Hold::Dark {
@@ -73,6 +73,16 @@ impl Blur {
             saturation: theme::glass::LIGHT_SATURATION,
             ..self
         }
+    }
+
+    /// The glass of windows: like [`Self::large`], but clearer still in light mode, where it holds
+    /// back less.
+    pub fn window(self) -> Self {
+        let mut blur = self.large();
+        if blur.hold == Hold::Dark {
+            blur.hold = Hold::WindowDark;
+        }
+        blur
     }
 }
 

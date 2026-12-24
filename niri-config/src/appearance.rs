@@ -1025,6 +1025,8 @@ pub enum Hold {
     Nothing,
     /// Light mode: dark backgrounds.
     Dark,
+    /// Light mode, for windows: dark backgrounds, but less of them.
+    WindowDark,
     /// Dark mode: bright backgrounds.
     Bright,
 }

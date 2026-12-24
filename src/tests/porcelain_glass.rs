@@ -70,6 +70,13 @@ pub fn picture(w: i32, h: i32, color: impl Fn(i32, i32) -> [u8; 3]) -> Vec<u8> {
     pixels
 }
 
+/// What glass draws itself: its tint, premultiplied.
+fn tint(theme::Color { r, g, b, a }: theme::Color, w: i32, h: i32) -> Vec<u8> {
+    [b * a, g * a, r * a, a]
+        .map(|c| (c * 255.).round() as u8)
+        .repeat((w * h) as usize)
+}
+
 /// A soft, colorful wallpaper.
 fn wallpaper(dark: bool) -> Vec<u8> {
     let (from, to) = if dark {
@@ -159,13 +166,8 @@ impl Scene {
         self.f.client(id).window(&surface).commit();
         self.f.roundtrip(id);
 
-        // Premultiplied white.
-        let tint = palette(self.dark).glass_tint;
-        let buffer = self.f.client(id).picture_buffer(
-            660,
-            404,
-            &[(tint.a * 255.).round() as u8; 660 * 404 * 4],
-        );
+        let pixels = tint(palette(self.dark).window_tint, 660, 404);
+        let buffer = self.f.client(id).picture_buffer(660, 404, &pixels);
         let window = self.f.client(id).window(&surface);
         window.surface.attach(Some(&buffer), 0, 0);
         window.set_size(660, 404);
@@ -173,6 +175,30 @@ impl Scene {
         window.recent_configures().for_each(drop);
         self.f.double_roundtrip(id);
         surface
+    }
+
+    /// Opens the top bar, `h` high.
+    pub fn open_bar(&mut self, h: i32) {
+        let id = self.id;
+        let pixels = tint(palette(self.dark).glass_tint, W, h);
+        let buffer = self.f.client(id).picture_buffer(W, h, &pixels);
+        let layer = self
+            .f
+            .client(id)
+            .create_layer(None, Layer::Top, "porcelain-bar");
+        let surface = layer.surface.clone();
+        layer.set_configure_props(LayerConfigureProps {
+            anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top),
+            size: Some((0, h as u32)),
+            ..Default::default()
+        });
+        layer.commit();
+        self.f.roundtrip(id);
+        let layer = self.f.client(id).layer(&surface);
+        layer.surface.attach(Some(&buffer), 0, 0);
+        layer.set_size(W as u16, h as u16);
+        layer.ack_last_and_commit();
+        self.f.double_roundtrip(id);
     }
 
     /// Redraws a window at the size it was last asked to have, like its app would.
@@ -186,8 +212,7 @@ impl Scene {
                 Some((0, 0)) => (660, 404),
                 Some(size) => size,
             };
-            let tint = (palette(self.dark).glass_tint.a * 255.).round() as u8;
-            let pixels = vec![tint; (w * h * 4) as usize];
+            let pixels = tint(palette(self.dark).window_tint, w, h);
             let buffer = self.f.client(id).picture_buffer(w, h, &pixels);
             let window = self.f.client(id).window(surface);
             window.surface.attach(Some(&buffer), 0, 0);
@@ -424,29 +449,44 @@ fn egl_glass_stacked_windows_keep_calm_colors() {
     }
 }
 
+/// Backgrounds that are the hardest to read over.
+const PAGES: [(&str, fn(i32, i32) -> [u8; 3]); 9] = [
+    ("white", |_, _| [255, 255, 255]),
+    ("black", |_, _| [0, 0, 0]),
+    ("blue", |_, _| [0, 0, 255]),
+    ("red", |_, _| [255, 0, 0]),
+    ("green", |_, _| [0, 255, 0]),
+    ("yellow", |_, _| [255, 255, 0]),
+    ("cyan", |_, _| [0, 255, 255]),
+    ("magenta", |_, _| [255, 0, 255]),
+    ("a page of big text", |x, y| {
+        let ink = (x / 40 + y / 60) % 2 == 0;
+        if ink {
+            [20, 20, 20]
+        } else {
+            [255, 255, 255]
+        }
+    }),
+];
+
+/// The lowest contrast of `text` anywhere in an area.
+fn worst_contrast(pixels: &[u8], rect: (i32, i32, i32, i32), text: theme::Color) -> f64 {
+    // The average of a few pixels: noise isn't what one reads against.
+    let colors: Vec<_> = area(pixels, rect).collect();
+    let mean = |some: &[[u8; 3]], i: usize| {
+        (some.iter().map(|c| usize::from(c[i])).sum::<usize>() / some.len()) as u8
+    };
+    colors
+        .chunks(10)
+        .map(|some| contrast(text, [mean(some, 0), mean(some, 1), mean(some, 2)]))
+        .fold(f64::MAX, f64::min)
+}
+
 #[test]
 fn egl_glass_text_is_readable_over_anything() {
-    type Page = (&'static str, fn(i32, i32) -> [u8; 3]);
-    let pages: [Page; 8] = [
-        ("white", |_, _| [255, 255, 255]),
-        ("black", |_, _| [0, 0, 0]),
-        ("blue", |_, _| [0, 0, 255]),
-        ("red", |_, _| [255, 0, 0]),
-        ("green", |_, _| [0, 255, 0]),
-        ("yellow", |_, _| [255, 255, 0]),
-        ("cyan", |_, _| [0, 255, 255]),
-        ("a page of big text", |x, y| {
-            let ink = (x / 40 + y / 60) % 2 == 0;
-            if ink {
-                [20, 20, 20]
-            } else {
-                [255, 255, 255]
-            }
-        }),
-    ];
     for dark in [true, false] {
         let palette = palette(dark);
-        for (name, page) in pages {
+        for (name, page) in PAGES {
             let mut s = Scene::new(dark, &picture(W, H, page), "");
             s.open();
             s.settle();
@@ -459,23 +499,41 @@ fn egl_glass_text_is_readable_over_anything() {
                     ("text", palette.text),
                     ("secondary text", palette.secondary_text),
                 ] {
-                    // The average of a few pixels: noise isn't what one reads against.
-                    let colors: Vec<_> = area(&pixels, rect).collect();
-                    let worst = colors
-                        .chunks(10)
-                        .map(|some| {
-                            let sum = |i: usize| -> usize {
-                                some.iter().map(|c| usize::from(c[i])).sum()
-                            };
-                            let mean = |i| (sum(i) / some.len()) as u8;
-                            contrast(text, [mean(0), mean(1), mean(2)])
-                        })
-                        .fold(f64::MAX, f64::min);
+                    let worst = worst_contrast(&pixels, rect, text);
                     assert!(
                         worst >= 4.5,
                         "{kind} on the {part} over {name} (dark: {dark}): {worst:.2}"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn egl_glass_text_is_readable_on_the_top_bar() {
+    for dark in [true, false] {
+        for (name, page) in PAGES {
+            let rule = r#"
+                layer-rule {
+                    match namespace="^porcelain-bar$"
+                    background-effect { blur true; xray false; }
+                }
+            "#;
+            let mut s = Scene::new(dark, &picture(W, H, page), rule);
+            s.open_bar(200);
+            s.settle();
+            s.frame();
+            let pixels = s.pixels();
+            for (kind, text) in [
+                ("text", palette(dark).text),
+                ("secondary text", palette(dark).bar_secondary_text),
+            ] {
+                let worst = worst_contrast(&pixels, (20, 20, W - 40, 160), text);
+                assert!(
+                    worst >= 4.5,
+                    "{kind} over {name} (dark: {dark}): {worst:.2}"
+                );
             }
         }
     }
@@ -819,8 +877,9 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
             s.set_scale(scale);
             s.open();
             s.settle();
-            // How bright it is at the very edge, just inside and further in, at each step.
-            let mut seen: [Vec<f64>; 4] = Default::default();
+            // How bright it is at the very edge, just inside, further in and in the middle, at each
+            // step.
+            let mut seen: [Vec<f64>; 6] = Default::default();
             for step in 0..20 {
                 let (x, y) = if sideways { (step, 0) } else { (0, step) };
                 let (x, y) = (300 + x, 200 + y);
@@ -828,7 +887,7 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
                 s.settle();
                 s.frame();
                 let pixels = s.pixels();
-                for (seen, depth) in seen.iter_mut().zip([0, 1, 4, 10]) {
+                for (seen, depth) in seen.iter_mut().zip([0, 1, 4, 10, 100, 200]) {
                     let strip = if sideways {
                         (x + depth, y + 60, 1, 300)
                     } else {
@@ -838,18 +897,24 @@ fn egl_glass_edge_does_not_pulsate_while_a_window_moves() {
                     seen.push(sum / 300.);
                 }
             }
-            for (seen, depth) in seen.iter().zip([0, 1, 4, 10]) {
+            let changes = seen.map(|seen| {
                 let least = seen.iter().copied().fold(f64::MAX, f64::min);
-                let most = seen.iter().copied().fold(0., f64::max);
-                println!(
-                    "dark: {dark}, scale: {scale}, sideways: {sideways}, {depth} px in: {least:.1} to {most:.1}"
-                );
-                assert!(
-                    most - least < 3.,
-                    "the edge pulsates (dark: {dark}, scale: {scale}, sideways: {sideways}, {depth} px in): \
-                     {least:.1} to {most:.1}"
-                );
-            }
+                seen.iter().copied().fold(0., f64::max) - least
+            });
+            // Clear glass lets a little of the lines through everywhere. The edge must not change
+            // more than the middle.
+            let (edge, middle) = changes.split_at(4);
+            let most = |changes: &[f64]| changes.iter().copied().fold(0., f64::max);
+            let (edge, middle) = (most(edge), most(middle));
+            println!(
+                "dark: {dark}, scale: {scale}, sideways: {sideways}: \
+                 the edge changes by {edge:.1}, the middle by {middle:.1}"
+            );
+            assert!(
+                edge < middle + 1.5 && middle < 6.,
+                "the edge pulsates (dark: {dark}, scale: {scale}, sideways: {sideways}): \
+                 it changes by {edge:.1}, the middle by {middle:.1}"
+            );
         }
     }
 }

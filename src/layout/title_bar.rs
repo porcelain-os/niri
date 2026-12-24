@@ -129,8 +129,8 @@ struct Palette {
     text: Color,
     /// Title and icons on unfocused windows.
     secondary_text: Color,
-    /// White tint over the blur.
-    glass_tint: Color,
+    /// Tint over the blur.
+    window_tint: Color,
     /// Solid color with Reduce transparency.
     solid: Color,
     /// Soft glow around a hovered icon (the mode's accent color).
@@ -150,7 +150,7 @@ impl Palette {
         Self {
             text: color(palette.text),
             secondary_text: color(palette.secondary_text),
-            glass_tint: color(palette.glass_tint),
+            window_tint: color(palette.window_tint),
             solid: color(palette.solid),
             // Hover: a soft glow around the icon's strokes, in the accent color.
             glow: color(palette.glow.fade(GLOW_STRENGTH)),
@@ -379,7 +379,7 @@ impl TitleBar {
         let color = if self.config.reduce_transparency && !glass_window {
             palette.solid
         } else {
-            palette.glass_tint
+            palette.window_tint
         };
 
         self.background.update(

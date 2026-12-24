@@ -17,7 +17,7 @@ upstream.
   Xwayland through xwayland-satellite). Every client sees xdg-decoration, and
   we honor what the app asks for. Apps that draw their own bar (GTK,
   libadwaita) keep it, so a window never shows two. The bar follows the design
-  deck: glass (blur plus white tint), a centered Red Hat Display title, and
+  deck: glass (blur plus a thin tint), a centered Red Hat Display title, and
   thin (1px) Feather minus, square and x icons on the right, scaled to look the
   same size (Feather's square is bigger than its x on its own grid) and snapped
   to whole pixels so thin lines stay crisp. The controls sit in a 6px frame:
@@ -73,6 +73,10 @@ upstream.
   through wlr-foreign-toplevel (which also reports the Minimized state), or the
   app itself. Apps' own minimize buttons work too, because we advertise the
   xdg-shell minimize capability.
+- In light mode, windows are clearer glass than the top bar, the dock and menus: a thinner tint, and
+  more of what is dark behind them comes through. Text on all of them keeps at least 4.5 to 1
+  contrast over anything. Code: `Blur::window` in `niri-config/src/porcelain.rs`; tests:
+  `egl_glass_text_is_readable_*` in `src/tests/porcelain_glass.rs`.
 - Settings for what the compositor draws itself:
   `porcelain { dark-mode; reduce-transparency; reduce-motion; }`. Light mode
   with glass is the default. Reduce transparency draws the deck's solid color

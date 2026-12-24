@@ -19,6 +19,13 @@ pub use tokens::*;
 /// radii. Installed as `porcelain.kdl` next to niri's `config.kdl`, which includes it.
 pub const NIRI_KDL: &str = include_str!("../niri/porcelain.kdl");
 
+/// The folder with `tokens.slint`: the same tokens as a Slint global called `Tokens`, for build
+/// scripts that compile Slint files.
+pub const SLINT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/slint");
+
+/// The text of `tokens.slint`.
+pub const SLINT: &str = include_str!("../slint/tokens.slint");
+
 /// An sRGB color with straight (not premultiplied) alpha, each channel 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {

@@ -16,6 +16,9 @@ pub mod font {
     pub const CAPTION_SPACING: f64 = 0.6;
     /// The best match's name in app search.
     pub const LARGE: f64 = 16.0;
+    /// Names, headings and buttons: the font's Medium. (The font's own file wrongly says it is heavier.
+    /// Porcelain corrects that when it reads the font.)
+    pub const STRONG_WEIGHT: usize = 500;
 }
 
 /// The deck's Color Palette and Glass Material slides. Each color has a light and a dark value.
@@ -23,14 +26,30 @@ pub mod font {
 pub struct Palette {
     /// Main text, and icons on the focused window.
     pub text: crate::Color,
-    /// Quieter text; title bar text and window controls on windows that aren't focused, and
-    /// window controls at rest.
+    /// Quieter text on windows; title bar text and window controls on windows that aren't focused, and
+    /// window controls at rest. (The top bar, the dock and their menus: color.bar-secondary-text.)
     pub secondary_text: crate::Color,
-    /// The accent: the text caret, highlights.
+    /// Quiet text in a groove or on a chosen row, which are a little darker than the window.
+    pub groove_text: crate::Color,
+    /// The accent: words you can press, the text caret, highlights. In light mode it is the quiet green-blue that thick
+    /// glass has along its edge.
     pub accent: crate::Color,
     /// The color of the soft glow around a hovered icon. Its strength is icon.glow-strength.
     pub glow: crate::Color,
-    /// Glass: the white tint laid over the blurred background.
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_secondary_text: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_accent: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_glow: crate::Color,
+    /// The top bar, the dock, their menus and the control center keep these until they are made of the
+    /// kit's parts: quiet text, the accent, the glow and separator lines.
+    pub bar_line: crate::Color,
+    /// Glass: the white tint laid over the blurred background, for the top bar, the dock and menus.
+    /// Windows have their own, color.window-tint.
     pub glass_tint: crate::Color,
     /// Glass with Reduce transparency turned on: a solid color instead of the tint.
     pub solid: crate::Color,
@@ -79,6 +98,105 @@ pub struct Palette {
     pub segment_on: crate::Color,
     /// The dock in Settings' small pictures of light and dark mode.
     pub preview_dock: crate::Color,
+    /// A window's own tint, title bar included: thinner than color.glass-tint in light mode, so that the
+    /// slabs lying on it show.
+    pub window_tint: crate::Color,
+    /// Menus, dialogs and notifications: see-through glass that floats over words. The rest of what
+    /// makes it is in menu-glass.
+    pub menu_tint: crate::Color,
+    /// The line around menus and dialogs, and their soft shadow.
+    pub menu_edge: crate::Color,
+    /// The line around menus and dialogs, and their soft shadow.
+    pub menu_shadow: crate::Color,
+    /// Quiet text on a menu or dialog: a little darker in light mode, so it can be read over anything.
+    pub menu_secondary_text: crate::Color,
+    /// A card: glass on glass, and the line around it.
+    pub card_start: crate::Color,
+    /// A card: glass on glass, and the line around it.
+    pub card_end: crate::Color,
+    /// A card: glass on glass, and the line around it.
+    pub card_edge: crate::Color,
+    /// A slab: anything you press. Its face, the line around it, and its face while it's pressed.
+    pub slab_start: crate::Color,
+    /// A slab: anything you press. Its face, the line around it, and its face while it's pressed.
+    pub slab_end: crate::Color,
+    /// A slab: anything you press. Its face, the line around it, and its face while it's pressed.
+    pub slab_edge: crate::Color,
+    /// A slab: anything you press. Its face, the line around it, and its face while it's pressed.
+    pub slab_pressed: crate::Color,
+    /// The main thing you press: the same slab, tinted. Its words, too.
+    pub main_start: crate::Color,
+    /// The main thing you press: the same slab, tinted. Its words, too.
+    pub main_end: crate::Color,
+    /// The main thing you press: the same slab, tinted. Its words, too.
+    pub main_edge: crate::Color,
+    /// The main thing you press: the same slab, tinted. Its words, too.
+    pub main_pressed: crate::Color,
+    /// The main thing you press: the same slab, tinted. Its words, too.
+    pub main_text: crate::Color,
+    /// The light on a slab's edge: at the top left, near the middle, at the bottom right. Dark mode has
+    /// none.
+    pub rim_start: crate::Color,
+    /// The light on a slab's edge: at the top left, near the middle, at the bottom right. Dark mode has
+    /// none.
+    pub rim_middle: crate::Color,
+    /// The light on a slab's edge: at the top left, near the middle, at the bottom right. Dark mode has
+    /// none.
+    pub rim_end: crate::Color,
+    /// The same on the main button...
+    pub main_rim_start: crate::Color,
+    /// The same on the main button...
+    pub main_rim_middle: crate::Color,
+    /// The same on the main button...
+    pub main_rim_end: crate::Color,
+    /// ...and on menus and dialogs, which have it in dark mode too.
+    pub menu_rim_start: crate::Color,
+    /// ...and on menus and dialogs, which have it in dark mode too.
+    pub menu_rim_middle: crate::Color,
+    /// ...and on menus and dialogs, which have it in dark mode too.
+    pub menu_rim_end: crate::Color,
+    /// A filter that is on (a chip), and the round button that opens into more.
+    pub chip: crate::Color,
+    /// A filter that is on (a chip), and the round button that opens into more.
+    pub bud: crate::Color,
+    /// The slab behind the chosen one of a few.
+    pub segment_start: crate::Color,
+    /// The slab behind the chosen one of a few.
+    pub segment_end: crate::Color,
+    /// What is on or filled: a tick box, a slider's line, a chosen day, a graph. And what sits on it.
+    pub ink: crate::Color,
+    /// What is on or filled: a tick box, a slider's line, a chosen day, a graph. And what sits on it.
+    pub ink_text: crate::Color,
+    /// A switch that is on; its knob when it's on and off; the line around the knob.
+    pub switch_on: crate::Color,
+    /// A switch that is on; its knob when it's on and off; the line around the knob.
+    pub switch_knob_on: crate::Color,
+    /// A switch that is on; its knob when it's on and off; the line around the knob.
+    pub switch_knob_off: crate::Color,
+    /// A switch that is on; its knob when it's on and off; the line around the knob.
+    pub switch_knob_edge: crate::Color,
+    /// The clear piece you hold on a slider, and the line around it.
+    pub thumb: crate::Color,
+    /// The clear piece you hold on a slider, and the line around it.
+    pub thumb_edge: crate::Color,
+    /// A groove: it holds something (a switch that is off, a row of choices, an empty line).
+    pub groove: crate::Color,
+    /// A groove: it holds something (a switch that is off, a row of choices, an empty line).
+    pub groove_edge: crate::Color,
+    /// A text field.
+    pub field: crate::Color,
+    /// A text field.
+    pub field_edge: crate::Color,
+    /// A chosen row in a list.
+    pub chosen: crate::Color,
+    /// Selected text and files.
+    pub selection: crate::Color,
+    /// The ring around what holds the keyboard.
+    pub ring: crate::Color,
+    /// A scroll bar.
+    pub scroll_thumb: crate::Color,
+    /// Red words, like "Delete forever": easier to read than status-red.
+    pub red_words: crate::Color,
     /// Status colors, the same in both modes.
     pub status_red: crate::Color,
     /// Status colors, the same in both modes.
@@ -90,9 +208,14 @@ pub struct Palette {
 /// The light mode's colors.
 pub const LIGHT: Palette = Palette {
     text: crate::Color::hex(0x223149),
-    secondary_text: crate::Color::hex(0x516078),
-    accent: crate::Color::hex(0x35577F),
-    glow: crate::Color::hex(0x35577F).with_alpha(0.6),
+    secondary_text: crate::Color::hex(0x3D4E5C),
+    groove_text: crate::Color::hex(0x354451),
+    accent: crate::Color::hex(0x30525F),
+    glow: crate::Color::hex(0x38606F),
+    bar_secondary_text: crate::Color::hex(0x516078),
+    bar_accent: crate::Color::hex(0x35577F),
+    bar_glow: crate::Color::hex(0x35577F).with_alpha(0.6),
+    bar_line: crate::Color::hex(0x223149).with_alpha(0.1),
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
     solid: crate::Color::hex(0xF7F9FC),
     clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.28),
@@ -100,7 +223,7 @@ pub const LIGHT: Palette = Palette {
     edge_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
     edge_end: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
     window_shadow: crate::Color::hex(0x000000).with_alpha(0.16),
-    line: crate::Color::hex(0x223149).with_alpha(0.1),
+    line: crate::Color::hex(0x203848).with_alpha(0.11),
     track: crate::Color::hex(0x223149).with_alpha(0.16),
     thin_track: crate::Color::hex(0x223149).with_alpha(0.18),
     thin_fill: crate::Color::hex(0x223149),
@@ -114,6 +237,53 @@ pub const LIGHT: Palette = Palette {
     desktop_bottom: crate::Color::hex(0xEEF2F8),
     segment_on: crate::Color::hex(0xFFFFFF),
     preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.7),
+    window_tint: crate::Color::hex(0xF7FAFC).with_alpha(0.44),
+    menu_tint: crate::Color::hex(0xF5F9FB).with_alpha(0.55),
+    menu_edge: crate::Color::hex(0x203848).with_alpha(0.13),
+    menu_shadow: crate::Color::hex(0x1E3042).with_alpha(0.17),
+    menu_secondary_text: crate::Color::hex(0x3D4E5C),
+    card_start: crate::Color::hex(0xFFFFFF).with_alpha(0.28),
+    card_end: crate::Color::hex(0xFFFFFF).with_alpha(0.09),
+    card_edge: crate::Color::hex(0x203848).with_alpha(0.06),
+    slab_start: crate::Color::hex(0xFFFFFF).with_alpha(0.36),
+    slab_end: crate::Color::hex(0xD4E1E9).with_alpha(0.18),
+    slab_edge: crate::Color::hex(0x203848).with_alpha(0.15),
+    slab_pressed: crate::Color::hex(0xFFFFFF).with_alpha(0.12),
+    main_start: crate::Color::hex(0x4E8296).with_alpha(0.2),
+    main_end: crate::Color::hex(0x4E8296).with_alpha(0.34),
+    main_edge: crate::Color::hex(0x1C5266).with_alpha(0.3),
+    main_pressed: crate::Color::hex(0x4E8296).with_alpha(0.4),
+    main_text: crate::Color::hex(0x173C4A),
+    rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
+    rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
+    main_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.7),
+    main_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.12),
+    main_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.05),
+    menu_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
+    menu_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    menu_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
+    chip: crate::Color::hex(0x4E8296).with_alpha(0.27),
+    bud: crate::Color::hex(0x4E8296).with_alpha(0.27),
+    segment_start: crate::Color::hex(0xFFFFFF).with_alpha(0.36),
+    segment_end: crate::Color::hex(0xD4E1E9).with_alpha(0.18),
+    ink: crate::Color::hex(0x366274).with_alpha(0.9),
+    ink_text: crate::Color::hex(0xFFFFFF),
+    switch_on: crate::Color::hex(0x366274).with_alpha(0.9),
+    switch_knob_on: crate::Color::hex(0xFFFFFF).with_alpha(0.92),
+    switch_knob_off: crate::Color::hex(0xFFFFFF).with_alpha(0.92),
+    switch_knob_edge: crate::Color::hex(0x203848).with_alpha(0.12),
+    thumb: crate::Color::hex(0xFFFFFF).with_alpha(0.55),
+    thumb_edge: crate::Color::hex(0x203848).with_alpha(0.18),
+    groove: crate::Color::hex(0x1E3C4A).with_alpha(0.09),
+    groove_edge: crate::Color::hex(0x203848).with_alpha(0.04),
+    field: crate::Color::hex(0xFFFFFF).with_alpha(0.42),
+    field_edge: crate::Color::hex(0x203848).with_alpha(0.13),
+    chosen: crate::Color::hex(0x223A46).with_alpha(0.09),
+    selection: crate::Color::hex(0x386E82).with_alpha(0.18),
+    ring: crate::Color::hex(0x386E82).with_alpha(0.36),
+    scroll_thumb: crate::Color::hex(0x203848).with_alpha(0.26),
+    red_words: crate::Color::hex(0x97353E),
     status_red: crate::Color::hex(0xED6666),
     status_yellow: crate::Color::hex(0xEDC266),
     status_green: crate::Color::hex(0x66C78F),
@@ -123,8 +293,13 @@ pub const LIGHT: Palette = Palette {
 pub const DARK: Palette = Palette {
     text: crate::Color::hex(0xFFFFFF),
     secondary_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
+    groove_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
     accent: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
     glow: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    bar_secondary_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
+    bar_accent: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    bar_glow: crate::Color::hex(0xFFFFFF).with_alpha(0.9),
+    bar_line: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
     glass_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
     solid: crate::Color::hex(0x2E2F34),
     clear_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
@@ -146,6 +321,53 @@ pub const DARK: Palette = Palette {
     desktop_bottom: crate::Color::hex(0x08080A),
     segment_on: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
     preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.15),
+    window_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
+    menu_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
+    menu_edge: crate::Color::hex(0x000000).with_alpha(0.28),
+    menu_shadow: crate::Color::hex(0x000000).with_alpha(0.4),
+    menu_secondary_text: crate::Color::hex(0xFFFFFF).with_alpha(0.85),
+    card_start: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
+    card_end: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
+    card_edge: crate::Color::hex(0xFFFFFF).with_alpha(0.035),
+    slab_start: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
+    slab_end: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
+    slab_edge: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
+    slab_pressed: crate::Color::hex(0xFFFFFF).with_alpha(0.03),
+    main_start: crate::Color::hex(0xFFFFFF).with_alpha(0.26),
+    main_end: crate::Color::hex(0xFFFFFF).with_alpha(0.26),
+    main_edge: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
+    main_pressed: crate::Color::hex(0xFFFFFF).with_alpha(0.16),
+    main_text: crate::Color::hex(0xFFFFFF),
+    rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    main_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    main_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    main_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    menu_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    menu_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
+    menu_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.04),
+    chip: crate::Color::hex(0xFFFFFF).with_alpha(0.17),
+    bud: crate::Color::hex(0xFFFFFF).with_alpha(0.26),
+    segment_start: crate::Color::hex(0xFFFFFF).with_alpha(0.17),
+    segment_end: crate::Color::hex(0xFFFFFF).with_alpha(0.17),
+    ink: crate::Color::hex(0xFFFFFF).with_alpha(0.62),
+    ink_text: crate::Color::hex(0x1C1D22),
+    switch_on: crate::Color::hex(0xFFFFFF).with_alpha(0.36),
+    switch_knob_on: crate::Color::hex(0xFFFFFF),
+    switch_knob_off: crate::Color::hex(0xFFFFFF).with_alpha(0.6),
+    switch_knob_edge: crate::Color::hex(0x000000).with_alpha(0.14),
+    thumb: crate::Color::hex(0xFFFFFF).with_alpha(0.32),
+    thumb_edge: crate::Color::hex(0x000000).with_alpha(0.16),
+    groove: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
+    groove_edge: crate::Color::hex(0xFFFFFF).with_alpha(0.04),
+    field: crate::Color::hex(0x000000).with_alpha(0.14),
+    field_edge: crate::Color::hex(0xFFFFFF).with_alpha(0.11),
+    chosen: crate::Color::hex(0xFFFFFF).with_alpha(0.13),
+    selection: crate::Color::hex(0xFFFFFF).with_alpha(0.2),
+    ring: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    scroll_thumb: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    red_words: crate::Color::hex(0xFFC4C4),
     status_red: crate::Color::hex(0xED6666),
     status_yellow: crate::Color::hex(0xEDC266),
     status_green: crate::Color::hex(0x66C78F),
@@ -155,8 +377,13 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
     Palette {
         text: a.text.mix(b.text, t),
         secondary_text: a.secondary_text.mix(b.secondary_text, t),
+        groove_text: a.groove_text.mix(b.groove_text, t),
         accent: a.accent.mix(b.accent, t),
         glow: a.glow.mix(b.glow, t),
+        bar_secondary_text: a.bar_secondary_text.mix(b.bar_secondary_text, t),
+        bar_accent: a.bar_accent.mix(b.bar_accent, t),
+        bar_glow: a.bar_glow.mix(b.bar_glow, t),
+        bar_line: a.bar_line.mix(b.bar_line, t),
         glass_tint: a.glass_tint.mix(b.glass_tint, t),
         solid: a.solid.mix(b.solid, t),
         clear_tint: a.clear_tint.mix(b.clear_tint, t),
@@ -178,6 +405,53 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         desktop_bottom: a.desktop_bottom.mix(b.desktop_bottom, t),
         segment_on: a.segment_on.mix(b.segment_on, t),
         preview_dock: a.preview_dock.mix(b.preview_dock, t),
+        window_tint: a.window_tint.mix(b.window_tint, t),
+        menu_tint: a.menu_tint.mix(b.menu_tint, t),
+        menu_edge: a.menu_edge.mix(b.menu_edge, t),
+        menu_shadow: a.menu_shadow.mix(b.menu_shadow, t),
+        menu_secondary_text: a.menu_secondary_text.mix(b.menu_secondary_text, t),
+        card_start: a.card_start.mix(b.card_start, t),
+        card_end: a.card_end.mix(b.card_end, t),
+        card_edge: a.card_edge.mix(b.card_edge, t),
+        slab_start: a.slab_start.mix(b.slab_start, t),
+        slab_end: a.slab_end.mix(b.slab_end, t),
+        slab_edge: a.slab_edge.mix(b.slab_edge, t),
+        slab_pressed: a.slab_pressed.mix(b.slab_pressed, t),
+        main_start: a.main_start.mix(b.main_start, t),
+        main_end: a.main_end.mix(b.main_end, t),
+        main_edge: a.main_edge.mix(b.main_edge, t),
+        main_pressed: a.main_pressed.mix(b.main_pressed, t),
+        main_text: a.main_text.mix(b.main_text, t),
+        rim_start: a.rim_start.mix(b.rim_start, t),
+        rim_middle: a.rim_middle.mix(b.rim_middle, t),
+        rim_end: a.rim_end.mix(b.rim_end, t),
+        main_rim_start: a.main_rim_start.mix(b.main_rim_start, t),
+        main_rim_middle: a.main_rim_middle.mix(b.main_rim_middle, t),
+        main_rim_end: a.main_rim_end.mix(b.main_rim_end, t),
+        menu_rim_start: a.menu_rim_start.mix(b.menu_rim_start, t),
+        menu_rim_middle: a.menu_rim_middle.mix(b.menu_rim_middle, t),
+        menu_rim_end: a.menu_rim_end.mix(b.menu_rim_end, t),
+        chip: a.chip.mix(b.chip, t),
+        bud: a.bud.mix(b.bud, t),
+        segment_start: a.segment_start.mix(b.segment_start, t),
+        segment_end: a.segment_end.mix(b.segment_end, t),
+        ink: a.ink.mix(b.ink, t),
+        ink_text: a.ink_text.mix(b.ink_text, t),
+        switch_on: a.switch_on.mix(b.switch_on, t),
+        switch_knob_on: a.switch_knob_on.mix(b.switch_knob_on, t),
+        switch_knob_off: a.switch_knob_off.mix(b.switch_knob_off, t),
+        switch_knob_edge: a.switch_knob_edge.mix(b.switch_knob_edge, t),
+        thumb: a.thumb.mix(b.thumb, t),
+        thumb_edge: a.thumb_edge.mix(b.thumb_edge, t),
+        groove: a.groove.mix(b.groove, t),
+        groove_edge: a.groove_edge.mix(b.groove_edge, t),
+        field: a.field.mix(b.field, t),
+        field_edge: a.field_edge.mix(b.field_edge, t),
+        chosen: a.chosen.mix(b.chosen, t),
+        selection: a.selection.mix(b.selection, t),
+        ring: a.ring.mix(b.ring, t),
+        scroll_thumb: a.scroll_thumb.mix(b.scroll_thumb, t),
+        red_words: a.red_words.mix(b.red_words, t),
         status_red: a.status_red.mix(b.status_red, t),
         status_yellow: a.status_yellow.mix(b.status_yellow, t),
         status_green: a.status_green.mix(b.status_green, t),
@@ -187,7 +461,7 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
 pub mod glass {
     //! The one material for windows, the top bar, the dock and menus (the deck's Glass Material
     //! slide): the background behind it is blurred, made more colorful, grained, then tinted with
-    //! color.glass-tint.
+    //! color.glass-tint, or color.window-tint for windows.
 
     /// How far the blur spreads: 3 passes at offset 3 is niri's match for the deck's 30px blur.
     pub const BLUR_PASSES: usize = 3;
@@ -201,14 +475,22 @@ pub mod glass {
     pub const DARK_HOLD_FROM: f64 = 0.18;
     /// ...and never passes this one, however bright the background is (before the tint).
     pub const DARK_HOLD_MAX: f64 = 0.3;
-    /// The same in light mode, for how dark the blurred background may get.
+    /// The same in light mode, for how dark the blurred background may get: the top bar, the dock and
+    /// menus.
     pub const LIGHT_HOLD_FROM: f64 = 0.2;
-    /// The same in light mode, for how dark the blurred background may get.
+    /// The same in light mode, for how dark the blurred background may get: the top bar, the dock and
+    /// menus.
     pub const LIGHT_HOLD_MAX: f64 = 0.3;
     /// Clear glass has less tint, so in light mode it holds back more.
     pub const CLEAR_LIGHT_HOLD_FROM: f64 = 0.12;
     /// Clear glass has less tint, so in light mode it holds back more.
-    pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.2;
+    pub const CLEAR_LIGHT_HOLD_MAX: f64 = 0.18;
+    /// Windows hold back less, so that you see more of what is behind them. That is why quiet text on
+    /// windows is darker than on the top bar.
+    pub const WINDOW_LIGHT_HOLD_FROM: f64 = 0.27;
+    /// Windows hold back less, so that you see more of what is behind them. That is why quiet text on
+    /// windows is darker than on the top bar.
+    pub const WINDOW_LIGHT_HOLD_MAX: f64 = 0.4;
     /// Fine grain over the blur, so the glass doesn't band.
     pub const NOISE: f64 = 0.02;
     /// In light mode, windows, the top bar and the dock are clearer glass: a much smaller blur, less
@@ -235,6 +517,68 @@ pub mod glass {
     /// (150 degrees is from the top left down to the bottom right), and how far in from both ends the
     /// faint middle starts.
     pub const EDGE_MIDDLE: f64 = 0.38;
+    /// The light on a slab's edge (color.rim-*): how far in its middle color sits.
+    pub const RIM_MIDDLE: f64 = 0.45;
+    /// The faint line around a slab lies just outside it in light mode, and just inside it in dark mode.
+    pub const LIGHT_EDGE_OUTSIDE: f64 = 1.0;
+    /// The faint line around a slab lies just outside it in light mode, and just inside it in dark mode.
+    pub const DARK_EDGE_OUTSIDE: f64 = 0.0;
+}
+
+pub mod window_glass {
+    /// The glass of a window as the design kit's pictures draw it, chosen by eye there. On the desktop
+    /// niri draws the real one, with the values in glass.
+    pub const LIGHT_BLUR: f64 = 5.0;
+    /// The glass of a window as the design kit's pictures draw it, chosen by eye there. On the desktop
+    /// niri draws the real one, with the values in glass.
+    pub const LIGHT_SATURATION: f64 = 1.5;
+    /// The glass of a window as the design kit's pictures draw it, chosen by eye there. On the desktop
+    /// niri draws the real one, with the values in glass.
+    pub const LIGHT_NOISE: f64 = 0.08;
+    /// The glass of a window as the design kit's pictures draw it, chosen by eye there. On the desktop
+    /// niri draws the real one, with the values in glass.
+    pub const DARK_BLUR: f64 = 30.0;
+    /// The glass of a window as the design kit's pictures draw it, chosen by eye there. On the desktop
+    /// niri draws the real one, with the values in glass.
+    pub const DARK_SATURATION: f64 = 1.8;
+    /// The glass of a window as the design kit's pictures draw it, chosen by eye there. On the desktop
+    /// niri draws the real one, with the values in glass.
+    pub const DARK_NOISE: f64 = 0.02;
+}
+
+pub mod menu_glass {
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const BLUR: f64 = 22.0;
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const LIGHT_SATURATION: f64 = 2.6;
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const LIGHT_CONTRAST: f64 = 0.35;
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const LIGHT_BRIGHTNESS: f64 = 1.45;
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const DARK_SATURATION: f64 = 1.9;
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const DARK_CONTRAST: f64 = 0.55;
+    /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
+    /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
+    /// In this order: blur, color, contrast, brightness, then color.menu-tint.
+    pub const DARK_BRIGHTNESS: f64 = 0.46;
+    /// The soft shadow under it: how far it spreads, and how far down it sits.
+    pub const SHADOW_BLUR: f64 = 36.0;
+    /// The soft shadow under it: how far it spreads, and how far down it sits.
+    pub const SHADOW_DROP: f64 = 12.0;
 }
 
 pub mod radius {
@@ -246,13 +590,54 @@ pub mod radius {
     pub const MENU: f64 = 12.0;
     /// Buttons, the search field, the password field.
     pub const BUTTON: f64 = 8.0;
-    /// Near-square tiles.
-    pub const TILE: f64 = 5.0;
+    /// The elements of the design kit: buttons, fields, choices and tabs are fully round at the ends;
+    /// rows and files; cards, menus and notifications; dialogs.
+    pub const CONTROL: f64 = 99.0;
+    /// The elements of the design kit: buttons, fields, choices and tabs are fully round at the ends;
+    /// rows and files; cards, menus and notifications; dialogs.
+    pub const ROW: f64 = 11.0;
+    /// The elements of the design kit: buttons, fields, choices and tabs are fully round at the ends;
+    /// rows and files; cards, menus and notifications; dialogs.
+    pub const CARD: f64 = 16.0;
+    /// The elements of the design kit: buttons, fields, choices and tabs are fully round at the ends;
+    /// rows and files; cards, menus and notifications; dialogs.
+    pub const DIALOG: f64 = 22.0;
+    /// A key on the keyboard ("Ctrl").
+    pub const KEY: f64 = 8.0;
+    /// Near-square tiles and tick boxes.
+    pub const TILE: f64 = 6.0;
 }
 
 pub mod space {
     /// Spacing sits on this grid: gaps and padding are multiples of it.
     pub const GRID: f64 = 6.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const HAIR: f64 = 2.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const TIGHT: f64 = 3.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const NEAR: f64 = 5.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const SMALL: f64 = 6.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const SNUG: f64 = 9.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const MEDIUM: f64 = 12.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const ROOMY: f64 = 15.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const LARGE: f64 = 18.0;
+    /// The steps the design kit uses inside and between its elements: whole and half steps of the grid,
+    /// and two smaller ones for things that belong together.
+    pub const HUGE: f64 = 24.0;
     /// Space between windows placed side by side.
     pub const WINDOW_GAP: f64 = 16.0;
 }
@@ -264,6 +649,12 @@ pub mod icon {
     pub const STROKE: f64 = 1.0;
     /// How far the hover glow spreads around an icon's lines.
     pub const GLOW_RADIUS: f64 = 6.0;
+    /// In the design kit's own drawing of it: how much wider than the lines it starts, and how far out
+    /// it can still be seen.
+    pub const GLOW_SPREAD: f64 = 1.0;
+    /// In the design kit's own drawing of it: how much wider than the lines it starts, and how far out
+    /// it can still be seen.
+    pub const GLOW_REACH: f64 = 12.0;
     /// How strong the hover glow is.
     pub const GLOW_STRENGTH: f64 = 0.35;
     /// A pressed control's glow dims to this.
@@ -380,6 +771,12 @@ pub mod title_bar {
     pub const ICON_BOX: f64 = 28.0;
     /// Each control's Feather shape, scaled so minus, square and x look the same size.
     pub const GLYPH: f64 = 10.0;
+    /// The Feather icon sizes that give that shape, for windows that draw their own controls.
+    pub const MINUS_SIZE: f64 = 15.0;
+    /// The Feather icon sizes that give that shape, for windows that draw their own controls.
+    pub const SQUARE_SIZE: f64 = 13.0;
+    /// The Feather icon sizes that give that shape, for windows that draw their own controls.
+    pub const X_SIZE: f64 = 17.0;
     /// Width of each control's clickable area: 24px and the 4px gap to the next.
     pub const BUTTON_WIDTH: f64 = 28.0;
     /// From the rightmost control's clickable area to the window's edge (6px minus half the gap).
@@ -783,5 +1180,352 @@ pub mod settings {
     pub const LOGO: f64 = 72.0;
     /// The logo on the About page, and the space between it and the lines under it.
     pub const LOGO_GAP: f64 = 6.0;
+}
+
+pub mod control {
+    //! What the elements of the design kit share.
+
+    /// How strong something is that can't be used now.
+    pub const DISABLED: f64 = 0.4;
+    /// The ring around what holds the keyboard.
+    pub const RING_WIDTH: f64 = 3.0;
+    /// Things that slide to a new place: the chosen one of a few, a tick box filling.
+    pub const SLIDE_MS: u32 = 220;
+    /// Something pressed gets this small, this fast.
+    pub const PRESS_SCALE: f64 = 0.97;
+    /// Something pressed gets this small, this fast.
+    pub const PRESS_TIME_MS: u32 = 60;
+    /// Words in tabs, chips, choices and days.
+    pub const TEXT: f64 = 13.0;
+    /// A number typed as a code.
+    pub const CODE_TEXT: f64 = 19.0;
+    /// Very small words: a count on a row, the days of the week.
+    pub const TINY_TEXT: f64 = 11.0;
+    /// The height of one line of small words.
+    pub const TEXT_HEIGHT: f64 = 18.0;
+}
+
+pub mod button {
+    /// Buttons.
+    pub const HEIGHT: f64 = 30.0;
+    /// Buttons.
+    pub const PADDING: f64 = 16.0;
+    /// The space next to an icon or an arrow in a button is this much smaller.
+    pub const ICON_SIDE: f64 = 4.0;
+    /// The space next to an icon or an arrow in a button is this much smaller.
+    pub const ARROW_SIDE: f64 = 6.0;
+    /// An icon in a button, the arrow of one that opens a menu, and the space next to them.
+    pub const ICON: f64 = 14.0;
+    /// An icon in a button, the arrow of one that opens a menu, and the space next to them.
+    pub const ARROW: f64 = 12.0;
+    /// An icon in a button, the arrow of one that opens a menu, and the space next to them.
+    pub const GAP: f64 = 7.0;
+    /// An icon on its own that can be pressed.
+    pub const ICON_BUTTON: f64 = 30.0;
+    /// One part of a few joined buttons, and the number between two.
+    pub const JOINED_WIDTH: f64 = 36.0;
+    /// One part of a few joined buttons, and the number between two.
+    pub const NUMBER_WIDTH: f64 = 42.0;
+    /// The round button, and the space between the ones it opens into.
+    pub const ROUND: f64 = 36.0;
+    /// The round button, and the space between the ones it opens into.
+    pub const ROUND_GAP: f64 = 10.0;
+    /// After the work a button started is done, its tick stays this long.
+    pub const DONE_TIME_MS: u32 = 900;
+    /// A button in two parts: how far in the arrow of the second part sits.
+    pub const SPLIT_SIDE: f64 = 8.0;
+    /// A bigger icon on its own, like Play.
+    pub const LARGE_ICON: f64 = 20.0;
+    /// The round button's icons come in after its drops: when the first starts, and each next one.
+    pub const OPEN_WAIT_MS: u32 = 60;
+    /// The round button's icons come in after its drops: when the first starts, and each next one.
+    pub const OPEN_STEP_MS: u32 = 50;
+}
+
+pub mod switch {
+    /// The switch. Its knob is a drop: the front leaves first and the back follows.
+    pub const WIDTH: f64 = 42.0;
+    /// The switch. Its knob is a drop: the front leaves first and the back follows.
+    pub const HEIGHT: f64 = 24.0;
+    /// The switch. Its knob is a drop: the front leaves first and the back follows.
+    pub const KNOB_WIDTH: f64 = 24.0;
+    /// The switch. Its knob is a drop: the front leaves first and the back follows.
+    pub const KNOB_INSET: f64 = 3.0;
+    /// Pressed, the knob stretches this much toward where it will go.
+    pub const STRETCH: f64 = 4.0;
+}
+
+pub mod check {
+    /// Tick boxes and round choices.
+    pub const SIZE: f64 = 18.0;
+    /// Tick boxes and round choices.
+    pub const ICON: f64 = 12.0;
+    /// The dot in a round choice.
+    pub const DOT: f64 = 8.0;
+    /// The space between the box and its words, and the height of both.
+    pub const GAP: f64 = 9.0;
+    /// The space between the box and its words, and the height of both.
+    pub const HEIGHT: f64 = 30.0;
+}
+
+pub mod choice {
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const PICTURE_WIDTH: f64 = 102.0;
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const PICTURE_HEIGHT: f64 = 66.0;
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const LINE: f64 = 2.0;
+    /// Choosing by picture or by color. A picture, the line around the chosen one, and a color.
+    pub const COLOR: f64 = 20.0;
+}
+
+pub mod pages {
+    /// The dots for pages: the height of their row, and where the first one starts.
+    pub const HEIGHT: f64 = 24.0;
+    /// The dots for pages: the height of their row, and where the first one starts.
+    pub const START: f64 = 4.0;
+}
+
+pub mod field {
+    /// Text fields: the space at both ends, and the shortest one.
+    pub const PADDING: f64 = 10.0;
+    /// Text fields: the space at both ends, and the shortest one.
+    pub const NARROWEST: f64 = 90.0;
+    /// A field for longer text.
+    pub const AREA_HEIGHT: f64 = 84.0;
+    /// A field with labels in it, and the least room left to type the next one.
+    pub const TAGS_NARROWEST: f64 = 180.0;
+    /// A field with labels in it, and the least room left to type the next one.
+    pub const TAGS_TYPING: f64 = 60.0;
+}
+
+pub mod line {
+    //! The kit's slider, and lines that fill up.
+
+    /// The slider's height, its line, and the clear piece you hold.
+    pub const HEIGHT: f64 = 30.0;
+    /// The slider's height, its line, and the clear piece you hold.
+    pub const THICKNESS: f64 = 4.0;
+    /// The slider's height, its line, and the clear piece you hold.
+    pub const THUMB_WIDTH: f64 = 26.0;
+    /// The slider's height, its line, and the clear piece you hold.
+    pub const THUMB_HEIGHT: f64 = 16.0;
+    /// Held, the piece grows to this.
+    pub const THUMB_HELD: f64 = 1.12;
+    /// The dots under a slider with stops, and how far under the middle they sit.
+    pub const STOP: f64 = 3.0;
+    /// The dots under a slider with stops, and how far under the middle they sit.
+    pub const STOP_DROP: f64 = 11.0;
+    /// A key press moves it this far.
+    pub const STEP: f64 = 0.05;
+    /// The shortest slider, and the shortest line that fills.
+    pub const SHORTEST: f64 = 90.0;
+    /// The shortest slider, and the shortest line that fills.
+    pub const LOADING_SHORTEST: f64 = 60.0;
+    /// A line that fills glides to its new length.
+    pub const FILL_TIME_MS: u32 = 300;
+}
+
+pub mod list {
+    /// Rows in lists and menus.
+    pub const ROW_HEIGHT: f64 = 33.0;
+    /// Between a name and the words under it.
+    pub const UNDER_GAP: f64 = 3.0;
+    /// A count at the end of a row.
+    pub const BADGE: f64 = 18.0;
+    /// A key on the keyboard ("Ctrl").
+    pub const KEY: f64 = 24.0;
+    /// The space on both sides of its name.
+    pub const KEY_PADDING: f64 = 7.0;
+    /// The part of a folder's row that opens it.
+    pub const TREE_ARROW: f64 = 20.0;
+    /// A person without a picture.
+    pub const AVATAR: f64 = 30.0;
+    /// A table's first column is this many times as wide as the others.
+    pub const TABLE_FIRST: usize = 2;
+    /// The narrowest menu.
+    pub const MENU_NARROWEST: f64 = 180.0;
+    /// Resting on a row opens its inner menu after this long, or closes the one that is open.
+    pub const INNER_OPEN_MS: u32 = 120;
+    /// Resting on a row opens its inner menu after this long, or closes the one that is open.
+    pub const INNER_SWITCH_MS: u32 = 220;
+}
+
+pub mod scroll {
+    /// The scroll bar: its width, its distance from the edge, its shortest length, and how long it
+    /// stays after the last scroll.
+    pub const WIDTH: f64 = 6.0;
+    /// The scroll bar: its width, its distance from the edge, its shortest length, and how long it
+    /// stays after the last scroll.
+    pub const INSET: f64 = 3.0;
+    /// The scroll bar: its width, its distance from the edge, its shortest length, and how long it
+    /// stays after the last scroll.
+    pub const SHORTEST: f64 = 24.0;
+    /// The scroll bar: its width, its distance from the edge, its shortest length, and how long it
+    /// stays after the last scroll.
+    pub const STAY_MS: u32 = 900;
+}
+
+pub mod dialog {
+    /// Dialogs.
+    pub const WIDTH: f64 = 348.0;
+    /// Dialogs.
+    pub const PADDING: f64 = 24.0;
+    /// Space between their words, and above the buttons.
+    pub const GAP: f64 = 9.0;
+    /// Space between their words, and above the buttons.
+    pub const BUTTONS_GAP: f64 = 12.0;
+}
+
+pub mod notice {
+    /// Notifications (a card at the top right), the small message with Undo, and the volume pop-up.
+    pub const WIDTH: f64 = 324.0;
+    /// How long a notification and a small message stay.
+    pub const STAY_MS: u32 = 6000;
+    /// How long a notification and a small message stay.
+    pub const TOAST_STAY_MS: u32 = 5000;
+    /// How long a notification and a small message stay.
+    pub const TOAST_HEIGHT: f64 = 39.0;
+    /// How long a notification and a small message stay.
+    pub const TOAST_BOTTOM: f64 = 36.0;
+    /// How long a notification and a small message stay.
+    pub const TOAST_PADDING: f64 = 14.0;
+    /// How long a notification and a small message stay.
+    pub const VOLUME_WIDTH: f64 = 216.0;
+    /// How long a notification and a small message stay.
+    pub const VOLUME_HEIGHT: f64 = 42.0;
+    /// How long a notification and a small message stay.
+    pub const VOLUME_BOTTOM: f64 = 96.0;
+    /// How long a notification and a small message stay.
+    pub const VOLUME_STAY_MS: u32 = 1200;
+}
+
+pub mod chip {
+    /// A filter that can be on or off, and a label in a text field.
+    pub const HEIGHT: f64 = 27.0;
+    /// A filter that can be on or off, and a label in a text field.
+    pub const TAG_HEIGHT: f64 = 22.0;
+}
+
+pub mod calendar {
+    /// The calendar.
+    pub const WIDTH: f64 = 238.0;
+    /// The calendar.
+    pub const DAY_HEIGHT: f64 = 33.0;
+    /// The calendar.
+    pub const DAY_CIRCLE: f64 = 30.0;
+    /// The calendar.
+    pub const NAMES_HEIGHT: f64 = 27.0;
+    /// The field that opens it, and the hours and minutes in a time field.
+    pub const FIELD_WIDTH: f64 = 180.0;
+    /// The field that opens it, and the hours and minutes in a time field.
+    pub const TIME_WIDTH: f64 = 26.0;
+    /// The field that opens it, and the hours and minutes in a time field.
+    pub const TIME_HEIGHT: f64 = 21.0;
+}
+
+pub mod code {
+    /// The boxes for a code of a few numbers.
+    pub const WIDTH: f64 = 33.0;
+    /// The boxes for a code of a few numbers.
+    pub const HEIGHT: f64 = 42.0;
+}
+
+pub mod tab {
+    /// Tabs: the widest and the narrowest, and the round button that closes one.
+    pub const WIDTH: f64 = 156.0;
+    /// Tabs: the widest and the narrowest, and the round button that closes one.
+    pub const NARROWEST: f64 = 60.0;
+    /// Tabs: the widest and the narrowest, and the round button that closes one.
+    pub const CLOSE: f64 = 20.0;
+    /// The shortest row of tabs.
+    pub const ROW_NARROWEST: f64 = 240.0;
+}
+
+pub mod steps {
+    /// One page after another, like setting up a new computer: the height, and how far a page slides.
+    pub const HEIGHT: f64 = 210.0;
+    /// One page after another, like setting up a new computer: the height, and how far a page slides.
+    pub const SLIDE: f64 = 48.0;
+}
+
+pub mod split {
+    /// Two sides with a line to drag: how wide the left one starts, and how far it goes.
+    pub const USUAL: f64 = 180.0;
+    /// Two sides with a line to drag: how wide the left one starts, and how far it goes.
+    pub const NARROWEST: f64 = 120.0;
+    /// Two sides with a line to drag: how wide the left one starts, and how far it goes.
+    pub const WIDEST: f64 = 320.0;
+}
+
+pub mod file {
+    //! Files in a window.
+
+    /// A file in a grid, its picture, a photo in a row of photos.
+    pub const WIDTH: f64 = 96.0;
+    /// A file in a grid, its picture, a photo in a row of photos.
+    pub const HEIGHT: f64 = 90.0;
+    /// A file in a grid, its picture, a photo in a row of photos.
+    pub const PICTURE: f64 = 36.0;
+    /// A file in a grid, its picture, a photo in a row of photos.
+    pub const PHOTO: f64 = 66.0;
+    /// The small picture of a photo in the grid.
+    pub const THUMB_WIDTH: f64 = 54.0;
+    /// The small picture of a photo in the grid.
+    pub const THUMB_HEIGHT: f64 = 42.0;
+    /// A bar of buttons above the files.
+    pub const TOOLBAR_HEIGHT: f64 = 42.0;
+    /// The drop area.
+    pub const DROP_HEIGHT: f64 = 120.0;
+}
+
+pub mod loading {
+    //! Everything that waits. It only runs while it can be seen.
+
+    /// The dots next to words: their width and height.
+    pub const DOTS_WIDTH: f64 = 30.0;
+    /// The dots next to words: their width and height.
+    pub const DOTS_HEIGHT: f64 = 12.0;
+    /// The big one, and a whole window's.
+    pub const SIZE: f64 = 48.0;
+    /// The big one, and a whole window's.
+    pub const WINDOW_SIZE: f64 = 84.0;
+    /// The line with drops coming in.
+    pub const INCOMING_HEIGHT: f64 = 14.0;
+    /// The drops pull together into one with a tick.
+    pub const DONE_TIME_MS: u32 = 460;
+    /// The grey shapes standing for words: how thick they are, and how fast they breathe.
+    pub const PLACEHOLDER: f64 = 8.0;
+    /// The grey shapes standing for words: how thick they are, and how fast they breathe.
+    pub const BREATH_MS: u32 = 520;
+}
+
+pub mod graph {
+    //! Graphs.
+
+    /// A line over time, and how thick it is.
+    pub const HEIGHT: f64 = 96.0;
+    /// A line over time, and how thick it is.
+    pub const STROKE: f64 = 2.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const NARROWEST: f64 = 120.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const DOT: f64 = 12.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const DOT_MIDDLE: f64 = 8.0;
+    /// The shortest one, the dot under the mouse with its middle, and the dots next to names.
+    pub const KEY: f64 = 8.0;
+    /// The color under the line.
+    pub const UNDER: f64 = 0.1;
+    /// How full: the ring and its thickness.
+    pub const RING: f64 = 78.0;
+    /// How full: the ring and its thickness.
+    pub const RING_STROKE: f64 = 5.0;
+    /// Bars next to each other.
+    pub const BAR_WIDTH: f64 = 18.0;
+    /// Bars next to each other.
+    pub const BAR_RADIUS: f64 = 4.0;
+    /// What fills a disk.
+    pub const PARTS_HEIGHT: f64 = 12.0;
 }
 
