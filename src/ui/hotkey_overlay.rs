@@ -287,6 +287,8 @@ fn collect_actions(config: &Config) -> Vec<&Action> {
                 || bind.key.modifiers.contains(Modifiers::SUPER))
             // Also filter out wheel and touchpad scroll binds.
             && matches!(bind.key.trigger, Trigger::Keysym(_))
+            // Porcelain
+            || bind.key.trigger == Trigger::ModAlone && bind.hotkey_overlay_title.is_none()
     }) {
         let action = &bind.action;
 
@@ -499,30 +501,15 @@ fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
 
     let has_comp_mod = key.modifiers.contains(Modifiers::COMPOSITOR);
 
+    // Porcelain
+    if key.trigger == Trigger::ModAlone {
+        return mod_key_name(mod_key).to_owned();
+    }
+
     // Compositor mod goes first.
     if has_comp_mod {
-        match mod_key {
-            ModKey::Super => {
-                // Porcelain: the name people see.
-                name.push_str(SUPER_KEY_NAME);
-                name.push_str(" + ");
-            }
-            ModKey::Alt => {
-                name.push_str("Alt + ");
-            }
-            ModKey::Shift => {
-                name.push_str("Shift + ");
-            }
-            ModKey::Ctrl => {
-                name.push_str("Ctrl + ");
-            }
-            ModKey::IsoLevel3Shift => {
-                name.push_str("Mod5 + ");
-            }
-            ModKey::IsoLevel5Shift => {
-                name.push_str("Mod3 + ");
-            }
-        }
+        name.push_str(mod_key_name(mod_key));
+        name.push_str(" + ");
     }
 
     if key.modifiers.contains(Modifiers::SUPER) && !(has_comp_mod && mod_key == ModKey::Super) {
@@ -565,10 +552,23 @@ fn key_name(screen_reader: bool, mod_key: ModKey, key: &Key) -> String {
         Trigger::TouchpadScrollUp => String::from("Touchpad Scroll Up"),
         Trigger::TouchpadScrollLeft => String::from("Touchpad Scroll Left"),
         Trigger::TouchpadScrollRight => String::from("Touchpad Scroll Right"),
+        Trigger::ModAlone => unreachable!(),
     };
     name.push_str(&pretty);
 
     name
+}
+
+fn mod_key_name(mod_key: ModKey) -> &'static str {
+    match mod_key {
+        // Porcelain: the name people see.
+        ModKey::Super => SUPER_KEY_NAME,
+        ModKey::Alt => "Alt",
+        ModKey::Shift => "Shift",
+        ModKey::Ctrl => "Ctrl",
+        ModKey::IsoLevel3Shift => "Mod5",
+        ModKey::IsoLevel5Shift => "Mod3",
+    }
 }
 
 fn prettify_keysym_name(screen_reader: bool, name: &str) -> String {
@@ -741,6 +741,27 @@ mod tests {
             assert_eq!(name(ModKey::Super, 3), "Alt + Engine key");
             assert_eq!(name(ModKey::Alt, 0), "Alt + Ctrl + P");
             assert_eq!(name(ModKey::Alt, 1), "Engine key + Alt + P");
+        }
+    }
+
+    /// Porcelain: one line, with the bind that comes first.
+    #[test]
+    fn mod_alone_is_listed() {
+        for title in [r#"hotkey-overlay-title="Search Apps""#, ""] {
+            let config = Config::parse_mem(&format!(
+                r#"binds {{
+                    Mod {title} {{ spawn "search"; }}
+                    Mod+D {title} {{ spawn "search"; }}
+                }}"#
+            ))
+            .unwrap();
+            let search = &config.binds.0[0].action;
+            let listed = collect_actions(&config);
+            assert_eq!(listed.iter().filter(|action| **action == search).count(), 1);
+            let (key, name) = format_bind(&config.binds.0, search).unwrap();
+            assert_eq!(key_name(false, ModKey::Super, &key.unwrap()), "Engine key");
+            assert_eq!(key_name(false, ModKey::Alt, &key.unwrap()), "Alt");
+            assert_eq!(name.contains("Search Apps"), !title.is_empty());
         }
     }
 }

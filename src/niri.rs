@@ -128,6 +128,7 @@ use crate::dbus::gnome_shell_introspect::{self, IntrospectToNiri, NiriToIntrospe
 use crate::dbus::gnome_shell_screenshot::{NiriToScreenshot, ScreenshotToNiri};
 use crate::frame_clock::FrameClock;
 use crate::handlers::{configure_lock_surface, XDG_ACTIVATION_TOKEN_TIMEOUT};
+use crate::input::mod_alone::ModAlone;
 use crate::input::pick_color_grab::PickColorGrab;
 use crate::input::scroll_swipe_gesture::ScrollSwipeGesture;
 use crate::input::scroll_tracker::ScrollTracker;
@@ -144,6 +145,7 @@ use crate::layout::{
     HitType, Layout, LayoutElement as _, LayoutElementRenderElement, MonitorRenderElement,
 };
 use crate::niri_render_elements;
+use crate::porcelain_password;
 use crate::protocols::ext_workspace::{self, ExtWorkspaceManagerState};
 use crate::protocols::foreign_toplevel::{self, ForeignToplevelManagerState};
 use crate::protocols::gamma_control::GammaControlManagerState;
@@ -210,6 +212,15 @@ pub struct Niri {
     /// Porcelain: the input settings set through IPC (`Request::SetInput`), over the config's
     /// `input {}` section.
     pub input_settings: crate::porcelain_input::InputSettings,
+    /// Porcelain: Mod pressed and let go of alone.
+    pub mod_alone: ModAlone,
+    /// Porcelain: the program that starts the password window. Always
+    /// [`porcelain_password::LISTENER`], but for a test.
+    pub password_listener: PathBuf,
+    /// Porcelain: the buttons of virtual mice that are down.
+    pub virtual_buttons_down: Vec<u32>,
+    #[cfg(test)]
+    pub next_client_is_password: bool,
 
     pub event_loop: LoopHandle<'static, State>,
     pub scheduler: Scheduler<()>,
@@ -821,6 +832,8 @@ impl State {
         self.niri.popups.cleanup();
         self.refresh_popup_grab();
         self.update_keyboard_focus();
+        // Porcelain
+        self.release_waiting_keys_if_focus_moved();
 
         // Should be called before refresh_layout() because that one will refresh other window
         // states and then send a pending configure.
@@ -1158,7 +1171,12 @@ impl State {
         }
 
         // Compute the current focus.
-        let focus = if self.niri.exit_confirm_dialog.is_open() {
+        let focus = if let Some(mapped) = self.niri.asking_password_window() {
+            // Porcelain
+            KeyboardFocus::LayerShell {
+                surface: mapped.surface().wl_surface().clone(),
+            }
+        } else if self.niri.exit_confirm_dialog.is_open() {
             KeyboardFocus::ExitConfirmDialog
         } else if self.niri.is_locked() {
             KeyboardFocus::LockScreen {
@@ -2032,6 +2050,10 @@ impl State {
         if self.niri.is_locked() || self.niri.screenshot_ui.is_open() {
             return;
         }
+        // Porcelain
+        if self.niri.asking_password_window().is_some() {
+            return;
+        }
 
         let default_output = self
             .niri
@@ -2073,6 +2095,12 @@ impl State {
     }
 
     pub fn handle_pick_color(&mut self, tx: async_channel::Sender<Option<niri_ipc::PickedColor>>) {
+        // Porcelain: it sees the real screen, not the one for pictures.
+        if self.niri.password_window().is_some() {
+            let _ = tx.send_blocking(None);
+            return;
+        }
+
         let pointer = self.niri.seat.get_pointer().unwrap();
         let start_data = PointerGrabStartData {
             focus: None,
@@ -2567,6 +2595,11 @@ impl Niri {
             config_file_watcher: None,
             porcelain_override: None,
             input_settings: Default::default(),
+            mod_alone: Default::default(),
+            password_listener: PathBuf::from(porcelain_password::LISTENER),
+            virtual_buttons_down: Vec::new(),
+            #[cfg(test)]
+            next_client_is_password: false,
 
             event_loop,
             scheduler,
@@ -2724,6 +2757,17 @@ impl Niri {
             credentials_unknown,
         } = client;
 
+        // Porcelain: once, now. The group is the one it had when it connected.
+        let is_password = !restricted
+            && !credentials_unknown
+            && porcelain_password::is_from_listener(
+                &client,
+                &self.password_listener,
+                porcelain_password::Identity::own().as_ref(),
+            );
+        #[cfg(test)]
+        let is_password = is_password || std::mem::take(&mut self.next_client_is_password);
+
         let config = self.config.borrow();
         let data = Arc::new(ClientState {
             compositor_state: Default::default(),
@@ -2734,6 +2778,7 @@ impl Niri {
             primary_selection_disabled: config.clipboard.disable_primary,
             restricted,
             credentials_unknown,
+            is_password,
         });
 
         if let Err(err) = self.display_handle.insert_client(client, data) {
@@ -2989,6 +3034,8 @@ impl Niri {
     pub fn remove_output(&mut self, output: &Output) {
         for layer in layer_map_for_output(output).layers() {
             layer.layer_surface().send_close();
+            // Porcelain: nothing else would, and the keyboard would stay with the password window.
+            self.mapped_layer_surfaces.remove(layer);
         }
 
         self.layout.remove_output(output);
@@ -3415,6 +3462,24 @@ impl Niri {
 
         // The ordering here must be consistent with the ordering in render() so that input is
         // consistent with the visuals.
+
+        // Porcelain: the password window, with its popup.
+        if let Some(mapped) = self.password_window() {
+            let layers = layer_map_for_output(output);
+            if let Some(geo) = layers.layer_geometry(mapped.surface()) {
+                let layer_pos = geo.loc.to_f64() + mapped.bob_offset();
+                let under = mapped
+                    .surface()
+                    .surface_under(pos_within_output - layer_pos, WindowSurfaceType::ALL);
+                if let Some((surface, pos_within_layer)) = under {
+                    let pos =
+                        pos_within_layer.to_f64() + layer_pos + output_pos_in_global_space.to_f64();
+                    rv.surface = Some((surface, pos));
+                    rv.layer = Some(mapped.surface().clone());
+                    return rv;
+                }
+            }
+        }
 
         if self.exit_confirm_dialog.is_open() {
             return rv;
@@ -4333,7 +4398,26 @@ impl Niri {
         };
 
         // The pointer goes on the top.
-        if include_pointer && self.pointer_visibility.is_visible() {
+        let draws_pointer = include_pointer && self.pointer_visibility.is_visible();
+        // Porcelain: but another program's cursor doesn't cover the password window.
+        let password = self.password_window();
+        let is_pointer_above = self.is_cursor_above_password_window();
+        if draws_pointer && is_pointer_above {
+            self.render_pointer(ctx.renderer, output, &mut |elem| push(elem.into()));
+        }
+
+        // Porcelain: the password window, with its popup.
+        if let Some(mapped) = password {
+            let geo = layer_map_for_output(output).layer_geometry(mapped.surface());
+            if let Some(geo) = geo {
+                let loc = geo.loc.to_f64();
+                let xray_pos = XrayPos::default().offset(loc);
+                mapped.render_popups(ctx.r(), None, loc, xray_pos, &mut |elem| push(elem.into()));
+                mapped.render_normal(ctx.r(), None, loc, xray_pos, &mut |elem| push(elem.into()));
+            }
+        }
+
+        if draws_pointer && !is_pointer_above {
             self.render_pointer(ctx.renderer, output, &mut |elem| push(elem.into()));
         }
 
@@ -4650,9 +4734,16 @@ impl Niri {
         layer: Layer,
         for_backdrop: bool,
     ) -> impl Iterator<Item = (&'a MappedLayer, Rectangle<i32, Logical>)> {
+        // Porcelain: it's drawn before everything else.
+        let password = self.password_window().map(|mapped| mapped.surface());
+
         // LayerMap returns layers in reverse stacking order.
         layer_map.layers_on(layer).rev().filter_map(move |surface| {
             let mapped = self.mapped_layer_surfaces.get(surface)?;
+
+            if Some(surface) == password {
+                return None;
+            }
 
             if for_backdrop != mapped.place_within_backdrop() {
                 return None;
@@ -6196,6 +6287,11 @@ impl Niri {
     ///
     /// Make sure the pointer location and contents are up to date before calling this.
     pub fn maybe_activate_pointer_constraint(&self) {
+        // Porcelain: the mouse must be able to reach it.
+        if self.asking_password_window().is_some() {
+            return;
+        }
+
         let Some((surface, surface_loc)) = &self.pointer_contents.surface else {
             return;
         };
@@ -6616,6 +6712,8 @@ pub struct ClientState {
     pub restricted: bool,
     /// We cannot retrieve this client's socket credentials.
     pub credentials_unknown: bool,
+    /// Porcelain: whether this is the program that asks for the password.
+    pub is_password: bool,
 }
 
 impl ClientData for ClientState {

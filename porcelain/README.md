@@ -89,19 +89,32 @@ upstream.
   over the config's `input {}` section, live, through config reloads, until niri
   exits. Each request replaces the one before; what it leaves out has the
   config's value. A bad value is answered with an error and changes nothing.
-  Trackpoints and trackballs follow the mouse. The layouts replace the config's
+  Trackpoints and trackballs follow the mouse. A touchpad's `right_click`, for
+  pressing it down, is `corner` (bottom right) or `two_fingers`; anything else
+  counts as left out. The request `Touchpads` lists the connected touchpads and
+  which of the two each can do (neither, if it has buttons of its own). The
+  layouts replace the config's
   or the system's (locale1), and the shortcut to switch them any `grp:` option
   there. niri handles Super+Space and Alt+Shift itself, because the keymap
   options for them break other keys (Alt+Shift+Tab, Space with AltGr); Caps
   Lock is a keymap option. Code: `src/porcelain_input.rs`, tests:
-  `src/tests/porcelain_input.rs`. One test needs root and /dev/uinput, because
-  it makes real devices for libinput:
+  `src/tests/porcelain_input.rs`. Two tests need root and /dev/uinput, because
+  they make real devices for libinput:
   `cargo test porcelain_input -- --ignored`.
 - Shortcuts with a letter work when no layout has Latin letters (only Greek or
   Russian, for example): the US letter in the same place counts.
 - People see the Super key as "Engine key" (the shortcut overview, also when a
   screen reader reads it). The name is in one place, `SUPER_KEY_NAME` in
   `src/porcelain.rs`. Configs, binds and IPC keep saying `Super`.
+- `Mod { ... }` in the binds is Mod pressed and let go of alone; Porcelain's
+  opens the search. It acts when the key comes up, not if any other key, a
+  mouse button, the wheel, a finger or a pen was used meanwhile, and not while
+  the screen is locked, the password window is open or a program has the
+  shortcuts for itself (`allow-inhibiting=false` changes the last one). If it
+  starts something, keys typed right after it wait until something else has the
+  keyboard, half a second at most, so no letter gets lost. At the `debug` log
+  level, niri logs how long that took. Code: `src/input/mod_alone.rs`, tests:
+  `src/tests/porcelain_mod_alone.rs`.
 - Keys for the shell, such as volume and brightness: the bind action
   `shell-key "volume-up" "wpctl" "set-volume" ...` has a name and a command.
   While a shell listens (the IPC request `ShellKeys`, on a connection of its
@@ -112,6 +125,24 @@ upstream.
 - `glass "window"` in a `background-effect` gives a layer surface or a popup
   the glass of windows (`Blur::window`) instead of its usual one; the shell's
   key banners use it. Tests: `src/tests/porcelain_popup_glass.rs`.
+- The window that asks for the password is protected while it's open. It's above
+  everything but the lock screen, and it has the keyboard. Only real keyboards
+  and mice reach it: virtual ones (an on-screen keyboard is one) are ignored,
+  and input methods and `org.freedesktop.a11y.KeyboardMonitor` get no keys. It
+  isn't in screenshots, recordings or shared screens, whatever the config says.
+  Shortcuts rest, except the power key, the consoles, turning the screens on or
+  off, the keyboard layout and the shell's keys. A game that holds the mouse has
+  to let go of it. Once the window stops asking for the keyboard, it only fades
+  out: it stays on top and out of pictures, and the rest is as before. It's the
+  same if its program ends.
+  niri knows it by its group: `/usr/libexec/porcelain-password`, which starts
+  it, must be owned by root, setgid, and of a group with nobody in it. niri
+  compares that with the group that the kernel noted when a program connected,
+  once per connection. If anything about the file or the group is off, no
+  program gets this, and niri logs why when it starts ("the password window
+  won't be protected"). Code: `src/porcelain_password.rs`, tests:
+  `src/tests/porcelain_password.rs`. Two of them need root:
+  `cargo test porcelain_password -- --ignored`.
 - Menus and banners (popups of layer surfaces) fade and grow in, and fade out.
   At the `debug` log level (the default), niri logs when each one got on the
   screen and how long it stayed: `popup of porcelain-banner on screen ...`.

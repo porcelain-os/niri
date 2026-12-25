@@ -17,12 +17,13 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner::G
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 use smithay::wayland::compositor::{remove_pre_commit_hook, HookId};
-use smithay::wayland::shell::wlr_layer::{ExclusiveZone, Layer};
+use smithay::wayland::shell::wlr_layer::{ExclusiveZone, KeyboardInteractivity, Layer};
 
 use super::ResolvedLayerRules;
 use crate::animation::{Animation, Clock};
 use crate::layout::shadow::Shadow;
 use crate::niri_render_elements;
+use crate::porcelain_password::is_password_surface;
 use crate::render_helpers::background_effect::{
     animate_glass, AnimatedGlass, BackgroundEffectElement, LastGlass, PassGuard,
 };
@@ -32,7 +33,7 @@ use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::surface::push_elements_from_surface_tree;
 use crate::render_helpers::xray::XrayPos;
-use crate::render_helpers::{background_effect, RenderCtx};
+use crate::render_helpers::{background_effect, RenderCtx, RenderTarget};
 use crate::utils::{
     baba_is_float_offset, get_monotonic_time, is_mapped, round_logical_in_physical,
 };
@@ -79,6 +80,24 @@ pub struct MappedLayer {
 
     /// Whether animations are off.
     animations_off: bool,
+
+    /// Porcelain: when it opened, if it's of the program that asks for the password.
+    password_since: Option<Duration>,
+
+    /// Porcelain: what the password window was doing at its last commit.
+    password_stage: PasswordStage,
+}
+
+/// Porcelain: see [`MappedLayer::update_password_stage`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PasswordStage {
+    /// Below the overlay layer it's something else.
+    Elsewhere,
+    /// Before it asks for the keyboard the first time, it's about to.
+    Opening,
+    Asking,
+    /// It has its answer and only fades out.
+    Over,
 }
 
 /// Porcelain: menus open fading in and growing out of the corner they hang from; they close
@@ -148,7 +167,9 @@ impl MappedLayer {
         shadow_config.on = false;
         shadow_config.merge_with(&rules.shadow);
 
-        Self {
+        let password_since = is_password_surface(surface.wl_surface()).then(get_monotonic_time);
+
+        let mut rv = Self {
             surface,
             pre_commit_hook,
             rules,
@@ -162,7 +183,42 @@ impl MappedLayer {
             popup_motion: RefCell::new(PopupMotion::default()),
             reduce_motion: config.porcelain.reduce_motion,
             animations_off: config.animations.off,
-        }
+            password_since,
+            password_stage: PasswordStage::Elsewhere,
+        };
+        rv.update_password_stage();
+        rv
+    }
+
+    /// Porcelain: call this after every commit.
+    pub fn update_password_stage(&mut self) {
+        let state = self.surface.cached_state();
+        self.password_stage = if state.layer != Layer::Overlay {
+            PasswordStage::Elsewhere
+        } else if state.keyboard_interactivity != KeyboardInteractivity::None {
+            PasswordStage::Asking
+        } else {
+            match self.password_stage {
+                PasswordStage::Elsewhere | PasswordStage::Opening => PasswordStage::Opening,
+                PasswordStage::Asking | PasswordStage::Over => PasswordStage::Over,
+            }
+        };
+    }
+
+    /// Porcelain: whether this password window has its answer and only fades out.
+    pub fn is_password_over(&self) -> bool {
+        self.password_stage == PasswordStage::Over
+    }
+
+    /// Porcelain: when this password window opened. `None` for every other surface.
+    pub fn password_since(&self) -> Option<Duration> {
+        self.password_since
+            .filter(|_| self.password_stage != PasswordStage::Elsewhere)
+    }
+
+    /// Porcelain: whether to leave it out of a picture of the screen, whatever the rules say.
+    fn is_password_in_picture(&self, target: RenderTarget) -> bool {
+        self.password_since.is_some() && target != RenderTarget::Output
     }
 
     pub fn update_config(&mut self, config: &Config) {
@@ -541,6 +597,11 @@ impl MappedLayer {
         xray_pos: XrayPos,
         push: &mut dyn FnMut(LayerSurfaceRenderElement<R>),
     ) {
+        // Porcelain
+        if self.is_password_in_picture(ctx.target) {
+            return;
+        }
+
         let scale = Scale::from(self.scale);
         let alpha = self.rules.opacity.unwrap_or(1.).clamp(0., 1.);
 
@@ -616,6 +677,10 @@ impl MappedLayer {
         push: &mut dyn FnMut(LayerSurfaceRenderElement<R>),
     ) {
         if ctx.target.should_block_out(self.rules.block_out_from) {
+            return;
+        }
+        // Porcelain
+        if self.is_password_in_picture(ctx.target) {
             return;
         }
 

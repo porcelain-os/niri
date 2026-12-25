@@ -357,6 +357,12 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
         Request::PickWindow => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
+                // Porcelain: it would take the mouse.
+                if state.niri.asking_password_window().is_some() {
+                    let _ = tx.send_blocking(None);
+                    return;
+                }
+
                 let pointer = state.niri.seat.get_pointer().unwrap();
                 let start_data = PointerGrabStartData {
                     focus: None,
@@ -451,6 +457,15 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let result = rx.recv().await;
             result.map_err(|_| String::from("error setting the input settings"))??;
             Response::Handled
+        }
+        Request::Touchpads => {
+            let (tx, rx) = async_channel::bounded(1);
+            ctx.event_loop.insert_idle(move |state| {
+                let _ = tx.send_blocking(state.niri.touchpads());
+            });
+            let result = rx.recv().await;
+            let touchpads = result.map_err(|_| String::from("error getting the touchpads"))?;
+            Response::Touchpads(touchpads)
         }
         Request::FocusedOutput => {
             let (tx, rx) = async_channel::bounded(1);

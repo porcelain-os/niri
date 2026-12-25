@@ -102,6 +102,9 @@ impl State {
             return true;
         }
 
+        // Porcelain
+        let had_password_window = self.niri.asking_password_window().is_some();
+
         let mut map = layer_map_for_output(&output);
 
         // Arrange the layers before sending the initial configure to respect any size the
@@ -146,6 +149,9 @@ impl State {
             } else {
                 // The surface remains mapped.
                 if let Some(mapped) = self.niri.mapped_layer_surfaces.get_mut(layer) {
+                    // Porcelain
+                    mapped.update_password_stage();
+
                     // Check if the layer changed.
                     if mapped.take_recompute_rules_on_commit() {
                         let config = self.niri.config.borrow();
@@ -213,6 +219,11 @@ impl State {
         }
 
         drop(map);
+
+        // Porcelain
+        if !had_password_window && self.niri.asking_password_window().is_some() {
+            self.on_password_window_opened();
+        }
 
         // This will call queue_redraw() inside.
         self.niri.output_resized(&output);

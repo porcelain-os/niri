@@ -52,6 +52,8 @@ pub enum Trigger {
     TouchpadScrollUp,
     TouchpadScrollLeft,
     TouchpadScrollRight,
+    /// Porcelain: Mod itself, pressed and let go of alone.
+    ModAlone,
 }
 
 bitflags! {
@@ -1008,6 +1010,12 @@ impl FromStr for Key {
             Trigger::TouchpadScrollLeft
         } else if key.eq_ignore_ascii_case("TouchpadScrollRight") {
             Trigger::TouchpadScrollRight
+        } else if key.eq_ignore_ascii_case("Mod") {
+            // Porcelain
+            if !modifiers.is_empty() {
+                return Err(miette!("Mod as a key can't have modifiers: {s}"));
+            }
+            Trigger::ModAlone
         } else {
             let mut keysym = keysym_from_name(key, KEYSYM_CASE_INSENSITIVE);
             // The keyboard event handling code can receive either
@@ -1050,6 +1058,20 @@ impl FromStr for Key {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Porcelain
+    #[test]
+    fn parse_mod_alone() {
+        for name in ["Mod", "mod"] {
+            let key = Key {
+                trigger: Trigger::ModAlone,
+                modifiers: Modifiers::empty(),
+            };
+            assert_eq!(name.parse::<Key>().unwrap(), key);
+        }
+        assert!("Shift+Mod".parse::<Key>().is_err());
+        assert!("Mod+Mod".parse::<Key>().is_err());
+    }
 
     #[test]
     fn parse_xf86_screensaver() {

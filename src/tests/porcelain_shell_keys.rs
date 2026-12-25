@@ -302,3 +302,21 @@ fn windows_say_that_they_are_fullscreen() {
     s.f.double_roundtrip(id);
     assert_eq!(s.fullscreen_and_maximized(&mut program), (false, false));
 }
+
+/// While the password window is open, the shell still hears of its keys, but nothing starts.
+#[test]
+fn no_command_runs_while_the_password_window_is_open() {
+    let mut s = scene();
+    porcelain_password::open(&mut s.f);
+    s.key(true);
+    s.key(false);
+    // Longer than a command takes, and than a held key needs to repeat.
+    std::thread::sleep(Duration::from_millis(300));
+    s.f.state.server.dispatch();
+    assert_eq!(fs::read_to_string(&s.log).unwrap(), "");
+
+    let mut shell = s.listen();
+    s.key(true);
+    assert!(s.line(&mut shell).contains("volume-up"));
+    s.key(false);
+}

@@ -6,9 +6,12 @@
 //! that only when the keymap is made: see [`Niri::xkb_with_settings`].
 
 use niri_config::binds::{Action, Bind, Key};
-use niri_config::input::ScrollFactor;
+use niri_config::input::{ClickMethod, ScrollFactor};
 use niri_config::{FloatOrInt, Input, Modifiers, Trigger, Xkb};
-use niri_ipc::{KeyboardLayout, KeyboardSettings, LayoutSwitchShortcut, LayoutSwitchTarget};
+use niri_ipc::{
+    KeyboardLayout, KeyboardSettings, LayoutSwitchShortcut, LayoutSwitchTarget, RightClick,
+    Touchpad,
+};
 use smithay::input::keyboard::{xkb, Keycode, Keysym, Layout, ModifiersState};
 
 use crate::input::apply_libinput_settings;
@@ -150,6 +153,34 @@ impl Niri {
             }
         }
         xkb
+    }
+}
+
+impl Niri {
+    /// The connected touchpads, by name.
+    pub fn touchpads(&self) -> Vec<Touchpad> {
+        let mut touchpads = self
+            .devices
+            .iter()
+            // As in apply_libinput_settings().
+            .filter(|device| device.config_tap_finger_count() > 0)
+            .map(|device| {
+                let methods = device.config_click_methods();
+                let mut right_click = Vec::new();
+                if methods.contains(&input::ClickMethod::ButtonAreas) {
+                    right_click.push(RightClick::Corner);
+                }
+                if methods.contains(&input::ClickMethod::Clickfinger) {
+                    right_click.push(RightClick::TwoFingers);
+                }
+                Touchpad {
+                    name: device.name().into_owned(),
+                    right_click,
+                }
+            })
+            .collect::<Vec<_>>();
+        touchpads.sort_by(|a, b| a.name.cmp(&b.name));
+        touchpads
     }
 }
 
@@ -329,6 +360,11 @@ fn lay_over(settings: &niri_ipc::InputSettings, input: &mut Input) {
         set(&mut c.natural_scroll, touchpad.natural_scroll);
         set(&mut c.accel_speed, touchpad.speed.map(FloatOrInt));
         set(&mut c.left_handed, touchpad.left_handed);
+        match touchpad.right_click {
+            Some(RightClick::Corner) => c.click_method = Some(ClickMethod::ButtonAreas),
+            Some(RightClick::TwoFingers) => c.click_method = Some(ClickMethod::Clickfinger),
+            Some(RightClick::Unknown) | None => (),
+        }
         set(&mut c.tap, touchpad.tap_to_click);
         set(&mut c.dwt, touchpad.ignore_while_typing);
         set(

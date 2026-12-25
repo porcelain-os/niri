@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::drm::DrmNode;
-use smithay::backend::input::{InputEvent, TabletToolDescriptor};
+use smithay::backend::input::{
+    ButtonState, InputEvent, PointerButtonEvent as _, TabletToolDescriptor,
+};
 use smithay::desktop::{PopupKind, PopupManager};
 use smithay::input::dnd::{self, DnDGrab, DndGrabHandler, DndTarget};
 use smithay::input::pointer::{CursorIcon, CursorImageStatus, Focus, PointerHandle};
@@ -69,7 +71,7 @@ use smithay::{
     delegate_pointer_gestures, delegate_presentation, delegate_primary_selection,
     delegate_relative_pointer, delegate_seat, delegate_security_context, delegate_session_lock,
     delegate_single_pixel_buffer, delegate_tablet_manager, delegate_text_input_manager,
-    delegate_viewporter, delegate_virtual_keyboard_manager, delegate_xdg_activation,
+    delegate_viewporter, delegate_xdg_activation,
 };
 
 pub use crate::handlers::xdg_shell::KdeDecorationsModeState;
@@ -85,7 +87,7 @@ use crate::protocols::mutter_x11_interop::MutterX11InteropHandler;
 use crate::protocols::output_management::{OutputManagementHandler, OutputManagementManagerState};
 use crate::protocols::screencopy::{Screencopy, ScreencopyHandler, ScreencopyManagerState};
 use crate::protocols::virtual_pointer::{
-    VirtualPointerAxisEvent, VirtualPointerButtonEvent, VirtualPointerHandler,
+    VirtualPointer, VirtualPointerAxisEvent, VirtualPointerButtonEvent, VirtualPointerHandler,
     VirtualPointerInputBackend, VirtualPointerManagerState, VirtualPointerMotionAbsoluteEvent,
     VirtualPointerMotionEvent,
 };
@@ -288,7 +290,6 @@ impl KeyboardShortcutsInhibitHandler for State {
 
 delegate_input_method_manager!(State);
 delegate_keyboard_shortcuts_inhibit!(State);
-delegate_virtual_keyboard_manager!(State);
 
 impl SelectionHandler for State {
     type SelectionUserData = Arc<[u8]>;
@@ -470,11 +471,18 @@ impl SessionLockHandler for State {
     }
 
     fn lock(&mut self, confirmation: SessionLocker) {
+        // Porcelain: they aren't for the lock screen.
+        self.release_waiting_keys();
         self.niri.lock(confirmation);
     }
 
     fn unlock(&mut self) {
         self.niri.unlock();
+
+        // Porcelain: it may have opened behind the lock screen.
+        if self.niri.asking_password_window().is_some() {
+            self.on_password_window_opened();
+        }
         self.niri.activate_monitors(&mut self.backend);
         self.niri.notify_activity();
     }
@@ -697,21 +705,47 @@ impl VirtualPointerHandler for State {
         &mut self.niri.virtual_pointer_state
     }
 
+    // Porcelain
+    fn destroy_virtual_pointer(&mut self, _: VirtualPointer) {
+        self.on_virtual_pointer_ended();
+    }
+
     fn on_virtual_pointer_motion(&mut self, event: VirtualPointerMotionEvent) {
+        // Porcelain
+        if self.niri.asking_password_window().is_some() {
+            return;
+        }
+
         self.process_input_event(InputEvent::<VirtualPointerInputBackend>::PointerMotion { event });
     }
 
     fn on_virtual_pointer_motion_absolute(&mut self, event: VirtualPointerMotionAbsoluteEvent) {
+        // Porcelain
+        if self.niri.asking_password_window().is_some() {
+            return;
+        }
+
         self.process_input_event(
             InputEvent::<VirtualPointerInputBackend>::PointerMotionAbsolute { event },
         );
     }
 
     fn on_virtual_pointer_button(&mut self, event: VirtualPointerButtonEvent) {
+        // Porcelain
+        let pressed = event.state() == ButtonState::Pressed;
+        if !self.niri.takes_virtual_button(event.button_code(), pressed) {
+            return;
+        }
+
         self.process_input_event(InputEvent::<VirtualPointerInputBackend>::PointerButton { event });
     }
 
     fn on_virtual_pointer_axis(&mut self, event: VirtualPointerAxisEvent) {
+        // Porcelain
+        if self.niri.asking_password_window().is_some() {
+            return;
+        }
+
         self.process_input_event(InputEvent::<VirtualPointerInputBackend>::PointerAxis { event });
     }
 }

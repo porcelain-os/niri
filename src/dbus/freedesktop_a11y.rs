@@ -212,6 +212,11 @@ impl KeyboardMonitor {
         }
     }
 
+    /// Porcelain: it won't hear when the keys that are down now are let go.
+    pub fn forget_held_keys(&self) {
+        self.data.lock().unwrap().suppressed_keys.clear();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn process_key(
         &self,

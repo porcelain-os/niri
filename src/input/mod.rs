@@ -40,6 +40,7 @@ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerCons
 use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 use touch_overview_grab::TouchOverviewGrab;
 
+use self::mod_alone::KeyPress;
 use self::move_grab::MoveGrab;
 use self::pick_color_grab::PickColorGrab;
 use self::pick_window_grab::PickWindowGrab;
@@ -50,12 +51,14 @@ use crate::dbus::freedesktop_a11y::KbMonBlock;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, PointerVisibility, State};
+use crate::porcelain_password::{is_allowed_bind, is_in_the_way};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
 
 pub mod backend_ext;
+pub mod mod_alone;
 pub mod move_grab;
 pub mod pick_color_grab;
 pub mod pick_window_grab;
@@ -157,13 +160,15 @@ impl State {
         ) {
             self.niri.input_settings.alt_shift.interrupt();
         }
+        self.watch_pointer(&event);
 
         let mut consumed_by_a11y = false;
         use InputEvent::*;
         match event {
             DeviceAdded { device } => self.on_device_added(device),
             DeviceRemoved { device } => self.on_device_removed(device),
-            Keyboard { event } => self.on_keyboard::<I>(event, &mut consumed_by_a11y),
+            // Porcelain: for Mod alone.
+            Keyboard { event } => self.on_key(KeyPress::new::<I>(&event), &mut consumed_by_a11y),
             PointerMotion { event } => self.on_pointer_motion::<I>(event),
             PointerMotionAbsolute { event } => self.on_pointer_motion_absolute::<I>(event),
             PointerButton { event } => self.on_pointer_button::<I>(event),
@@ -373,15 +378,11 @@ impl State {
             .is_some_and(KeyboardShortcutsInhibitor::is_active)
     }
 
-    fn on_keyboard<I: InputBackend>(
-        &mut self,
-        event: I::KeyboardKeyEvent,
-        consumed_by_a11y: &mut bool,
-    ) {
+    fn on_keyboard(&mut self, event: KeyPress, consumed_by_a11y: &mut bool) {
         let mod_key = self.backend.mod_key(&self.niri.config.borrow());
 
         let serial = SERIAL_COUNTER.next_serial();
-        let time = Event::time_msec(&event);
+        let time = event.time;
         let pressed = event.state() == KeyState::Pressed;
 
         // Stop bind key repeat on any release. This won't work 100% correctly in cases like:
@@ -403,13 +404,22 @@ impl State {
 
         let is_inhibiting_shortcuts = self.is_inhibiting_shortcuts();
 
+        // Porcelain: only the password window gets its keys. An input method can ask for all keys
+        // at any time.
+        let is_password_open = self.niri.asking_password_window().is_some();
+        if is_password_open {
+            self.niri.seat.get_keyboard().unwrap().unset_grab(self);
+        }
+
         // Accessibility modifier grabs should override XKB state changes (e.g. Caps Lock), so we
         // need to process them before keyboard.input() below.
         //
         // Other accessibility-grabbed keys should still update our XKB state, but not cause any
         // other changes.
         #[cfg(feature = "dbus")]
-        let block = {
+        let block = if is_password_open {
+            KbMonBlock::Pass
+        } else {
             let block = self.a11y_process_key(
                 Duration::from_millis(u64::from(time)),
                 event.key_code(),
@@ -479,6 +489,9 @@ impl State {
                         return FilterResult::Intercept(None);
                     }
                 }
+
+                // Porcelain
+                this.watch_mod_key(raw, key_code, pressed, mod_key, is_inhibiting_shortcuts);
 
                 if this.niri.exit_confirm_dialog.is_open() && pressed {
                     if raw == Some(Keysym::Return) {
@@ -640,6 +653,11 @@ impl State {
     }
 
     pub fn handle_bind(&mut self, bind: Bind) {
+        // Porcelain
+        if self.niri.asking_password_window().is_some() && !is_allowed_bind(&bind.action) {
+            return;
+        }
+
         let Some(cooldown) = bind.cooldown else {
             self.do_action(bind.action, bind.allow_when_locked);
             return;
@@ -677,6 +695,12 @@ impl State {
             return;
         }
 
+        // Porcelain
+        let is_password_open = self.niri.asking_password_window().is_some();
+        if is_password_open && is_in_the_way(&action) {
+            return;
+        }
+
         if let Some(touch) = self.niri.seat.get_touch() {
             touch.cancel(self);
         }
@@ -685,6 +709,7 @@ impl State {
         // overview crossfade the screen in 120 ms instead of sliding or zooming.
         if self.niri.config.borrow().porcelain.reduce_motion
             && crossfades_with_reduce_motion(&action)
+            && !is_password_open
         {
             let duration =
                 Duration::from_millis(u64::from(niri_config::porcelain::REDUCED_MOTION_MS));
@@ -741,7 +766,9 @@ impl State {
             // Porcelain
             Action::ShellKey(name, command) => {
                 let server = self.niri.ipc_server.as_ref();
-                if !server.is_some_and(|server| server.shell_keys.send(&name)) {
+                let is_sent = server.is_some_and(|server| server.shell_keys.send(&name));
+                // Nothing starts while the password window is open.
+                if !is_sent && !is_password_open {
                     let (token, _) = self.niri.activation_state.create_external_token(None);
                     spawn(command, Some(token.clone()));
                 }

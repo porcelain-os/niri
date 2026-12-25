@@ -13,6 +13,8 @@ mod porcelain;
 mod porcelain_design_values;
 mod porcelain_input;
 mod porcelain_jitter;
+mod porcelain_mod_alone;
+mod porcelain_password;
 mod porcelain_reach;
 mod porcelain_shell_keys;
 mod porcelain_stacking;

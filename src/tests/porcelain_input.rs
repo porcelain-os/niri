@@ -10,11 +10,13 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 
 use client::ClientId;
+use niri_config::input::ClickMethod;
 use niri_config::{Config, FloatOrInt, Xkb};
 use niri_ipc::{InputSettings, Request};
 use smithay::backend::input::{
     Axis, AxisRelativeDirection, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, UnusedEvent,
+    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    UnusedEvent,
 };
 use smithay::input::keyboard::{xkb, Keycode};
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
@@ -57,6 +59,54 @@ pub fn key_event(code: u32, pressed: bool) -> InputEvent<Fake> {
     InputEvent::Keyboard { event }
 }
 
+/// A mouse button pressed or let go of.
+pub fn button_event(code: u32, pressed: bool) -> InputEvent<Fake> {
+    let event = FakeEvent { code, pressed };
+    InputEvent::PointerButton { event }
+}
+
+/// The wheel, turned one step.
+pub fn wheel_event() -> InputEvent<Fake> {
+    let event = FakeScroll(AxisSource::Wheel);
+    InputEvent::PointerAxis { event }
+}
+
+/// The mouse, moved by this much.
+pub fn motion_event(x: f64, y: f64) -> InputEvent<Fake> {
+    let event = FakeMotion(x, y);
+    InputEvent::PointerMotion { event }
+}
+
+pub struct FakeMotion(f64, f64);
+
+impl Event<Fake> for FakeMotion {
+    fn time(&self) -> u64 {
+        0
+    }
+
+    fn device(&self) -> ::input::Device {
+        unreachable!()
+    }
+}
+
+impl PointerMotionEvent<Fake> for FakeMotion {
+    fn delta_x(&self) -> f64 {
+        self.0
+    }
+
+    fn delta_y(&self) -> f64 {
+        self.1
+    }
+
+    fn delta_x_unaccel(&self) -> f64 {
+        self.0
+    }
+
+    fn delta_y_unaccel(&self) -> f64 {
+        self.1
+    }
+}
+
 pub struct FakeEvent {
     code: u32,
     pressed: bool,
@@ -68,7 +118,7 @@ impl InputBackend for Fake {
     type KeyboardKeyEvent = FakeEvent;
     type PointerAxisEvent = FakeScroll;
     type PointerButtonEvent = FakeEvent;
-    type PointerMotionEvent = UnusedEvent;
+    type PointerMotionEvent = FakeMotion;
     type PointerMotionAbsoluteEvent = UnusedEvent;
     type GestureSwipeBeginEvent = UnusedEvent;
     type GestureSwipeUpdateEvent = UnusedEvent;
@@ -166,22 +216,22 @@ impl PointerAxisEvent<Fake> for FakeScroll {
 
 /// What an app was told about the keyboard, and about scrolling.
 #[derive(Default)]
-struct App {
+pub struct App {
     /// Every keymap it got, the newest last.
-    keymaps: Vec<String>,
+    pub keymaps: Vec<String>,
     /// Repeats a second, and the delay in milliseconds.
-    repeat: (i32, i32),
+    pub repeat: (i32, i32),
     /// Pressed, latched and locked modifiers, and the layout.
-    mods: (u32, u32, u32, u32),
+    pub mods: (u32, u32, u32, u32),
     /// Keys that are down.
-    down: Vec<u32>,
+    pub down: Vec<u32>,
     /// What it wrote.
-    text: String,
+    pub text: String,
     /// How far it scrolled.
-    scrolled: f64,
+    pub scrolled: f64,
 }
 
-type SharedApp = Arc<Mutex<App>>;
+pub type SharedApp = Arc<Mutex<App>>;
 
 impl App {
     fn keymap(&self) -> xkb::Keymap {
@@ -276,19 +326,14 @@ impl Dispatch<WlPointer, SharedApp> for client::State {
     }
 }
 
-struct Scene {
-    f: Fixture,
-    id: ClientId,
-    app: SharedApp,
+pub struct Scene {
+    pub f: Fixture,
+    pub id: ClientId,
+    pub app: SharedApp,
 }
 
-/// A focused window that listens to the keyboard and the pointer.
-fn scene(config: &str) -> Scene {
-    let config = Config::parse_mem(config).unwrap();
-    let mut f = Fixture::with_porcelain_config(config);
-    f.add_output(1, (1920, 1080));
-    let id = f.add_client();
-
+/// What this client is told about the keyboard and the pointer from now on.
+pub fn listen(f: &mut Fixture, id: ClientId) -> SharedApp {
     let client = f.client(id);
     let seat = client
         .state
@@ -301,8 +346,19 @@ fn scene(config: &str) -> Scene {
     let app = SharedApp::default();
     seat.get_keyboard(&client.qh, app.clone());
     seat.get_pointer(&client.qh, app.clone());
+    app
+}
 
-    let window = client.create_window();
+/// A focused window that listens to the keyboard and the pointer.
+pub fn scene(config: &str) -> Scene {
+    let config = Config::parse_mem(config).unwrap();
+    let mut f = Fixture::with_porcelain_config(config);
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let app = listen(&mut f, id);
+
+    let window = f.client(id).create_window();
     let surface = window.surface.clone();
     window.commit();
     f.roundtrip(id);
@@ -396,7 +452,8 @@ fn request_json() {
         },
         "touchpad": {
             "natural_scroll": true, "speed": 0.0, "scroll_speed": 1.0, "left_handed": false,
-            "tap_to_click": true, "ignore_while_typing": true
+            "right_click": "corner", "tap_to_click": true,
+            "ignore_while_typing": true
         },
         "keyboard": {
             "layouts": [{"layout": "us", "variant": ""}], "switch_shortcut": "super_space",
@@ -493,6 +550,52 @@ fn pointer_settings_are_laid_over_the_config() {
     assert!(!config.input.mouse.left_handed);
 }
 
+/// What makes pressing a touchpad down a right click. Something niri doesn't know counts as not
+/// said, and doesn't stop the other settings.
+#[test]
+fn right_click_is_laid_over_the_config() {
+    use ClickMethod::{ButtonAreas, Clickfinger};
+
+    for (config, usual) in [
+        ("", None),
+        (r#"click-method "clickfinger""#, Some(Clickfinger)),
+        (r#"click-method "button-areas""#, Some(ButtonAreas)),
+    ] {
+        let config = || Config::parse_mem(&format!("input {{ touchpad {{\n{config}\n}}; }}"));
+        let mut f = Fixture::with_porcelain_config(config().unwrap());
+        for (right_click, method) in [
+            (r#""corner""#, Some(ButtonAreas)),
+            (r#""two_fingers""#, Some(Clickfinger)),
+            (r#""three_fingers""#, usual),
+            (r#""corner""#, Some(ButtonAreas)),
+            ("null", usual),
+        ] {
+            let json = format!(
+                r#"{{"touchpad":{{"right_click":{right_click},"left_handed":true,
+                     "tap_to_click":true}}}}"#
+            );
+            f.niri_state().set_input(settings(&json)).unwrap();
+            for reload in [false, true] {
+                if reload {
+                    f.niri_state().reload_config(Ok(config().unwrap()));
+                }
+                let config = f.niri().config.borrow();
+                let c = &config.input.touchpad;
+                assert_eq!(c.click_method, method, "{right_click} over {usual:?}");
+                assert!(c.left_handed && c.tap);
+            }
+        }
+        // Not said at all.
+        f.niri_state()
+            .set_input(settings(r#"{"touchpad":{"right_click":"corner"}}"#))
+            .unwrap();
+        f.niri_state()
+            .set_input(settings(r#"{"touchpad":{"left_handed":true}}"#))
+            .unwrap();
+        assert_eq!(f.niri().config.borrow().input.touchpad.click_method, usual);
+    }
+}
+
 #[test]
 fn scroll_speed_reaches_apps() {
     let mut s = scene("");
@@ -523,29 +626,39 @@ fn scroll_speed_reaches_apps() {
     );
 }
 
+/// Connects to niri's socket. Its name must differ between tests.
+fn connect(f: &mut Fixture, name: &str) -> UnixStream {
+    let name = format!("test-{name}-{}", std::process::id());
+    let server = IpcServer::start(&f.niri().event_loop, Some(name.as_ref())).unwrap();
+    let socket = UnixStream::connect(server.socket_path.as_ref().unwrap()).unwrap();
+    f.niri().ipc_server = Some(server);
+    f.niri_state().ipc_keyboard_layouts_changed();
+    socket.set_nonblocking(true).unwrap();
+    socket
+}
+
+/// Sends a request and waits for the reply.
+fn request(f: &mut Fixture, socket: &mut UnixStream, request: &str) -> String {
+    writeln!(socket, "{request}").unwrap();
+    let mut reply = Vec::new();
+    while !reply.ends_with(b"\n") {
+        f.dispatch();
+        let mut buf = [0; 1024];
+        match socket.read(&mut buf) {
+            Ok(n) => reply.extend_from_slice(&buf[..n]),
+            Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock),
+        }
+    }
+    String::from_utf8(reply).unwrap()
+}
+
 /// The way the settings daemon does it: through the socket, with a reply once it's applied.
 #[test]
 fn request_through_the_socket() {
     let mut f = Fixture::with_porcelain_config(Config::default());
-    let name = format!("test-input-{}", std::process::id());
-    let server = IpcServer::start(&f.niri().event_loop, Some(name.as_ref())).unwrap();
-    let mut socket = UnixStream::connect(server.socket_path.as_ref().unwrap()).unwrap();
-    f.niri().ipc_server = Some(server);
-    f.niri_state().ipc_keyboard_layouts_changed();
-    socket.set_nonblocking(true).unwrap();
-
-    let mut request = |f: &mut Fixture, settings: &str| -> String {
-        writeln!(socket, r#"{{"SetInput":{settings}}}"#).unwrap();
-        let mut reply = Vec::new();
-        while !reply.ends_with(b"\n") {
-            f.dispatch();
-            let mut buf = [0; 1024];
-            match socket.read(&mut buf) {
-                Ok(n) => reply.extend_from_slice(&buf[..n]),
-                Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock),
-            }
-        }
-        String::from_utf8(reply).unwrap()
+    let mut socket = connect(&mut f, "input");
+    let mut request = |f: &mut Fixture, settings: &str| {
+        request(f, &mut socket, &format!(r#"{{"SetInput":{settings}}}"#))
     };
 
     let reply = request(&mut f, r#"{"mouse":{"speed":0.5}}"#);
@@ -939,8 +1052,9 @@ mod real {
     use std::thread::sleep;
     use std::time::Duration;
 
+    use ::input::event::pointer::{ButtonState, PointerEvent};
     use ::input::event::EventTrait as _;
-    use ::input::{Device, Libinput, LibinputInterface};
+    use ::input::{ClickMethod, Device, Libinput, LibinputInterface};
     use smithay::backend::libinput::LibinputInputBackend;
 
     use super::*;
@@ -977,8 +1091,18 @@ mod real {
     const EV_ABS: u64 = 3;
     const BUS_I8042: u16 = 0x11;
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum Kind {
+        Mouse,
+        /// A touchpad that is pressed down itself.
+        Clickpad,
+        /// A touchpad with buttons next to it.
+        PadWithButtons,
+    }
+
     /// Makes a device and returns it with its node in /dev.
-    fn plug_in(name: &str, udev: &str, touchpad: bool) -> (File, String) {
+    fn plug_in(name: &str, udev: &str, kind: Kind) -> (File, String) {
+        let touchpad = kind != Kind::Mouse;
         let file = OpenOptions::new().write(true).open("/dev/uinput").unwrap();
         let fd = file.as_raw_fd();
         let ioctl = |request: u64, value: u64| {
@@ -994,7 +1118,12 @@ mod real {
                 ioctl(UI_SET_KEYBIT, key);
             }
             ioctl(UI_SET_PROPBIT, 0);
-            ioctl(UI_SET_PROPBIT, 2);
+            if kind == Kind::Clickpad {
+                ioctl(UI_SET_PROPBIT, 2);
+            } else {
+                // BTN_RIGHT.
+                ioctl(UI_SET_KEYBIT, 0x111);
+            }
             ioctl(UI_SET_EVBIT, EV_ABS);
             // ABS_X, ABS_Y, and ABS_MT_SLOT, _POSITION_X, _POSITION_Y, _TRACKING_ID.
             for (code, maximum, resolution) in [
@@ -1052,10 +1181,10 @@ mod real {
 
         let path = format!("/dev/input/{node}");
         fs::create_dir_all("/dev/input").unwrap();
-        if !Path::new(&path).exists() {
-            let args = [path.as_str(), "c", major, minor];
-            assert!(Command::new("mknod").args(args).status().unwrap().success());
-        }
+        // An old node with this number can still mean a device that is gone.
+        let _ = fs::remove_file(&path);
+        let args = [path.as_str(), "c", major, minor];
+        assert!(Command::new("mknod").args(args).status().unwrap().success());
         fs::create_dir_all("/run/udev/data").unwrap();
         // Trackpoints and trackballs are mice to udev as well.
         let kind = if touchpad { udev } else { "ID_INPUT_MOUSE" };
@@ -1064,21 +1193,29 @@ mod real {
         (file, path)
     }
 
-    /// Every pointer setting reaches a device that is already there and one plugged in later, and
-    /// goes away again.
-    #[test]
-    #[ignore = "needs root and /dev/uinput"]
-    fn real_devices_get_the_settings() {
-        let mut f = Fixture::with_porcelain_config(Config::default());
-        let mut libinput = Libinput::new_from_path(Open);
-        let mut plugged = Vec::new();
-        let mut add = |f: &mut Fixture, name: &str, udev: &str, touchpad: bool| -> Device {
-            let (file, path) = plug_in(name, udev, touchpad);
-            plugged.push(file);
-            let device = libinput.path_add_device(&path).expect("libinput takes it");
-            libinput.dispatch().unwrap();
+    struct Devices {
+        libinput: Libinput,
+        plugged: Vec<File>,
+    }
+
+    impl Devices {
+        fn new() -> Self {
+            Self {
+                libinput: Libinput::new_from_path(Open),
+                plugged: Vec::new(),
+            }
+        }
+
+        fn add(&mut self, f: &mut Fixture, name: &str, udev: &str, kind: Kind) -> Device {
+            let (file, path) = plug_in(name, udev, kind);
+            self.plugged.push(file);
+            let device = self
+                .libinput
+                .path_add_device(&path)
+                .expect("libinput takes it");
+            self.libinput.dispatch().unwrap();
             // What niri gets when a device is plugged in.
-            for event in &mut libinput {
+            for event in &mut self.libinput {
                 if let ::input::Event::Device(::input::event::DeviceEvent::Added(event)) = event {
                     let device = event.device();
                     let mut event = InputEvent::<LibinputInputBackend>::DeviceAdded { device };
@@ -1086,6 +1223,93 @@ mod real {
                 }
             }
             device
+        }
+
+        /// Presses the touchpad plugged in as number `index` down with fingers at these places
+        /// and lets go. Returns the button that libinput makes of it.
+        fn press(&mut self, index: usize, fingers: &[(i32, i32)]) -> u32 {
+            self.touch(index, fingers, true)
+        }
+
+        /// Taps the touchpad instead.
+        fn tap(&mut self, index: usize, fingers: &[(i32, i32)]) -> u32 {
+            self.touch(index, fingers, false)
+        }
+
+        fn touch(&mut self, index: usize, fingers: &[(i32, i32)], press: bool) -> u32 {
+            let send = |events: &[(u64, u16, i32)]| {
+                for (kind, code, value) in events.iter().chain(&[(0, 0, 0)]) {
+                    let mut event: libc::input_event = unsafe { std::mem::zeroed() };
+                    event.type_ = *kind as u16;
+                    event.code = *code;
+                    event.value = *value;
+                    let len = std::mem::size_of_val(&event);
+                    let bytes =
+                        unsafe { std::slice::from_raw_parts(&event as *const _ as *const u8, len) };
+                    (&self.plugged[index]).write_all(bytes).unwrap();
+                }
+            };
+            // BTN_TOOL_FINGER or BTN_TOOL_DOUBLETAP.
+            let tool = if fingers.len() == 1 { 0x145 } else { 0x14d };
+
+            let mut down = vec![(EV_KEY, 0x14a, 1), (EV_KEY, tool, 1)];
+            let mut up = vec![(EV_KEY, 0x14a, 0), (EV_KEY, tool, 0)];
+            for (slot, (x, y)) in (0..).zip(fingers) {
+                down.push((EV_ABS, 0x2f, slot));
+                down.push((EV_ABS, 0x39, slot + 1));
+                down.push((EV_ABS, 0x35, *x));
+                down.push((EV_ABS, 0x36, *y));
+                up.push((EV_ABS, 0x2f, slot));
+                up.push((EV_ABS, 0x39, -1));
+            }
+            down.push((EV_ABS, 0x00, fingers[0].0));
+            down.push((EV_ABS, 0x01, fingers[0].1));
+
+            let mut pressed = Vec::new();
+            let button: [&[_]; 2] = if press {
+                [&[(EV_KEY, 0x110, 1)], &[(EV_KEY, 0x110, 0)]]
+            } else {
+                [&[], &[]]
+            };
+            // After a tap, libinput waits whether it becomes a drag.
+            let wait = if press { 0 } else { 300 };
+            for (events, ms) in [
+                (down.as_slice(), 5),
+                (button[0], 5),
+                (button[1], 5),
+                (&up, 5),
+                (&[], wait),
+            ] {
+                send(events);
+                sleep(Duration::from_millis(ms));
+                self.libinput.dispatch().unwrap();
+                for event in &mut self.libinput {
+                    if let ::input::Event::Pointer(PointerEvent::Button(event)) = event {
+                        if event.button_state() == ButtonState::Pressed {
+                            pressed.push(event.button());
+                        }
+                    }
+                }
+            }
+            assert_eq!(pressed.len(), 1, "{pressed:?} {fingers:?} press {press}");
+            pressed[0]
+        }
+    }
+
+    /// Every pointer setting reaches a device that is already there and one plugged in later, and
+    /// goes away again.
+    #[test]
+    #[ignore = "needs root and /dev/uinput"]
+    fn real_devices_get_the_settings() {
+        let mut f = Fixture::with_porcelain_config(Config::default());
+        let mut devices = Devices::new();
+        let mut add = |f: &mut Fixture, name: &str, udev: &str, touchpad: bool| {
+            let kind = if touchpad {
+                Kind::Clickpad
+            } else {
+                Kind::Mouse
+            };
+            devices.add(f, name, udev, kind)
         };
 
         let mut before = Vec::new();
@@ -1142,5 +1366,98 @@ mod real {
         f.niri_state().set_input(InputSettings::default()).unwrap();
         check(&before, false);
         check(&after, false);
+    }
+
+    /// What makes pressing a touchpad down a right click, at once and for a touchpad plugged in
+    /// later. One with buttons of its own can't do either and doesn't mind.
+    #[test]
+    #[ignore = "needs root and /dev/uinput"]
+    fn right_click_on_real_touchpads() {
+        const LEFT: u32 = 0x110;
+        const RIGHT: u32 = 0x111;
+        const MIDDLE: &[(i32, i32)] = &[(2000, 1000)];
+        // Not at the very edge, where libinput takes a tap for a palm.
+        const CORNER: &[(i32, i32)] = &[(3400, 2100)];
+        const OTHER_CORNER: &[(i32, i32)] = &[(600, 2100)];
+        const TWO_FINGERS: &[(i32, i32)] = &[(1600, 1000), (2400, 1000)];
+
+        let mut f = Fixture::with_porcelain_config(Config::default());
+        let mut devices = Devices::new();
+        let pad = "ID_INPUT_TOUCHPAD";
+        let mut socket = connect(&mut f, "touchpads");
+        let mut touchpads = |f: &mut Fixture| request(f, &mut socket, r#""Touchpads""#);
+        assert_eq!(touchpads(&mut f), "{\"Ok\":{\"Touchpads\":[]}}\n");
+
+        devices.add(&mut f, "mouse", "ID_INPUT_MOUSE", Kind::Mouse);
+        let mut pads = vec![devices.add(&mut f, "clickpad", pad, Kind::Clickpad)];
+        let buttons = devices.add(&mut f, "with buttons", pad, Kind::PadWithButtons);
+        assert_eq!(buttons.config_click_methods(), []);
+        assert_eq!(
+            touchpads(&mut f).trim_end(),
+            r#"{"Ok":{"Touchpads":[{"name":"clickpad","right_click":["corner","two_fingers"]},{"name":"with buttons","right_click":[]}]}}"#
+        );
+        let usual = pads[0].config_click_default_method();
+        assert_eq!(usual, Some(ClickMethod::ButtonAreas));
+
+        let set = |f: &mut Fixture, right_click: &str, left_handed: bool| {
+            let json = format!(
+                r#"{{"touchpad":{{"right_click":"{right_click}","left_handed":{left_handed}}}}}"#
+            );
+            f.niri_state().set_input(settings(&json)).unwrap();
+        };
+
+        set(&mut f, "two_fingers", false);
+        assert_eq!(
+            pads[0].config_click_method(),
+            Some(ClickMethod::Clickfinger)
+        );
+        assert_eq!(devices.press(1, MIDDLE), LEFT);
+        assert_eq!(devices.press(1, CORNER), LEFT);
+        assert_eq!(devices.press(1, TWO_FINGERS), RIGHT);
+
+        pads.push(devices.add(&mut f, "clickpad 2", pad, Kind::Clickpad));
+        assert_eq!(
+            pads[1].config_click_method(),
+            Some(ClickMethod::Clickfinger)
+        );
+        assert_eq!(devices.press(3, TWO_FINGERS), RIGHT);
+
+        set(&mut f, "corner", false);
+        for (index, pad) in [(1, &pads[0]), (3, &pads[1])] {
+            assert_eq!(pad.config_click_method(), Some(ClickMethod::ButtonAreas));
+            assert_eq!(devices.press(index, MIDDLE), LEFT);
+            assert_eq!(devices.press(index, CORNER), RIGHT);
+            assert_eq!(devices.press(index, TWO_FINGERS), LEFT);
+        }
+
+        // Left-handed: the corner is the bottom left one, and two fingers stay a right click.
+        set(&mut f, "corner", true);
+        assert_eq!(devices.press(1, MIDDLE), LEFT);
+        assert_eq!(devices.press(1, CORNER), LEFT);
+        assert_eq!(devices.press(1, OTHER_CORNER), RIGHT);
+        set(&mut f, "two_fingers", true);
+        assert_eq!(devices.press(1, MIDDLE), LEFT);
+        assert_eq!(devices.press(1, OTHER_CORNER), LEFT);
+        assert_eq!(devices.press(1, TWO_FINGERS), RIGHT);
+
+        // It is only about pressing: tapping is the same in both, and also when left-handed.
+        for right_click in ["corner", "two_fingers"] {
+            for left_handed in [false, true] {
+                let json = format!(
+                    r#"{{"touchpad":{{"right_click":"{right_click}","left_handed":{left_handed},
+                         "tap_to_click":true}}}}"#
+                );
+                f.niri_state().set_input(settings(&json)).unwrap();
+                assert_eq!(devices.tap(1, MIDDLE), LEFT, "{json}");
+                assert_eq!(devices.tap(1, CORNER), LEFT, "{json}");
+                assert_eq!(devices.tap(1, TWO_FINGERS), RIGHT, "{json}");
+            }
+        }
+
+        set(&mut f, "two_fingers", false);
+        set(&mut f, "something else", false);
+        assert_eq!(pads[0].config_click_method(), usual);
+
+        assert_eq!(buttons.config_click_method(), None);
     }
 }

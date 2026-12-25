@@ -23,7 +23,7 @@ const SHADOW: i32 = 30;
 
 /// A popup of the test's client.
 #[derive(Debug, Clone)]
-struct Popup;
+pub struct Popup;
 
 impl Dispatch<XdgPositioner, Popup> for client::State {
     fn event(
