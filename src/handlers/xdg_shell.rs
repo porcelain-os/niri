@@ -274,6 +274,15 @@ impl XdgShellHandler for State {
             return;
         };
 
+        // Porcelain
+        if let Some(mapped) = self.niri.password_window() {
+            if mapped.surface().wl_surface() != &root {
+                trace!("ignoring popup grab because the password window is open");
+                let _ = PopupManager::dismiss_popup(&root, &popup);
+                return;
+            }
+        }
+
         // We need to hand out the grab in a way consistent with what update_keyboard_focus()
         // thinks the current focus is, otherwise it will desync and cause weird issues with
         // keyboard focus being at the wrong place.

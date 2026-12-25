@@ -116,6 +116,21 @@ upstream.
 - `glass "window"` in a `background-effect` gives a layer surface or a popup
   the glass of windows (`Blur::window`) instead of its usual one; the shell's
   key banners use it. Tests: `src/tests/porcelain_popup_glass.rs`.
+- The window that asks for the password is protected while it's open. It's above
+  everything but the lock screen, and it has the keyboard. Only real keyboards
+  and mice reach it: virtual ones (an on-screen keyboard is one) are ignored,
+  and input methods and `org.freedesktop.a11y.KeyboardMonitor` get no keys. It
+  isn't in screenshots, recordings or shared screens, whatever the config says.
+  Shortcuts rest, except the power key, the consoles, turning the screens on or
+  off, the keyboard layout and the shell's keys. When it closes or its program
+  ends, everything is as before.
+  niri knows it by its group: `/usr/libexec/porcelain-password`, which starts
+  it, must be owned by root, setgid, and of a group with nobody in it. niri
+  compares that with the group that the kernel noted when a program connected,
+  once per connection. If anything about the file or the group is off, no
+  program gets this. Code: `src/porcelain_password.rs`, tests:
+  `src/tests/porcelain_password.rs`. Two of them need root:
+  `cargo test porcelain_password -- --ignored`.
 - Menus and banners (popups of layer surfaces) fade and grow in, and fade out.
   At the `debug` log level (the default), niri logs when each one got on the
   screen and how long it stayed: `popup of porcelain-banner on screen ...`.

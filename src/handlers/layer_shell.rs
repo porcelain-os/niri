@@ -102,6 +102,9 @@ impl State {
             return true;
         }
 
+        // Porcelain
+        let had_password_window = self.niri.password_window().is_some();
+
         let mut map = layer_map_for_output(&output);
 
         // Arrange the layers before sending the initial configure to respect any size the
@@ -213,6 +216,11 @@ impl State {
         }
 
         drop(map);
+
+        // Porcelain
+        if !had_password_window && self.niri.password_window().is_some() {
+            self.on_password_window_opened();
+        }
 
         // This will call queue_redraw() inside.
         self.niri.output_resized(&output);

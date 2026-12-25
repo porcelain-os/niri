@@ -167,22 +167,22 @@ impl PointerAxisEvent<Fake> for FakeScroll {
 
 /// What an app was told about the keyboard, and about scrolling.
 #[derive(Default)]
-struct App {
+pub struct App {
     /// Every keymap it got, the newest last.
-    keymaps: Vec<String>,
+    pub keymaps: Vec<String>,
     /// Repeats a second, and the delay in milliseconds.
-    repeat: (i32, i32),
+    pub repeat: (i32, i32),
     /// Pressed, latched and locked modifiers, and the layout.
-    mods: (u32, u32, u32, u32),
+    pub mods: (u32, u32, u32, u32),
     /// Keys that are down.
-    down: Vec<u32>,
+    pub down: Vec<u32>,
     /// What it wrote.
-    text: String,
+    pub text: String,
     /// How far it scrolled.
-    scrolled: f64,
+    pub scrolled: f64,
 }
 
-type SharedApp = Arc<Mutex<App>>;
+pub type SharedApp = Arc<Mutex<App>>;
 
 impl App {
     fn keymap(&self) -> xkb::Keymap {
@@ -277,19 +277,14 @@ impl Dispatch<WlPointer, SharedApp> for client::State {
     }
 }
 
-struct Scene {
-    f: Fixture,
-    id: ClientId,
-    app: SharedApp,
+pub struct Scene {
+    pub f: Fixture,
+    pub id: ClientId,
+    pub app: SharedApp,
 }
 
-/// A focused window that listens to the keyboard and the pointer.
-fn scene(config: &str) -> Scene {
-    let config = Config::parse_mem(config).unwrap();
-    let mut f = Fixture::with_porcelain_config(config);
-    f.add_output(1, (1920, 1080));
-    let id = f.add_client();
-
+/// What this client is told about the keyboard and the pointer from now on.
+pub fn listen(f: &mut Fixture, id: ClientId) -> SharedApp {
     let client = f.client(id);
     let seat = client
         .state
@@ -302,8 +297,19 @@ fn scene(config: &str) -> Scene {
     let app = SharedApp::default();
     seat.get_keyboard(&client.qh, app.clone());
     seat.get_pointer(&client.qh, app.clone());
+    app
+}
 
-    let window = client.create_window();
+/// A focused window that listens to the keyboard and the pointer.
+pub fn scene(config: &str) -> Scene {
+    let config = Config::parse_mem(config).unwrap();
+    let mut f = Fixture::with_porcelain_config(config);
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+
+    let app = listen(&mut f, id);
+
+    let window = f.client(id).create_window();
     let surface = window.surface.clone();
     window.commit();
     f.roundtrip(id);

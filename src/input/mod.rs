@@ -50,6 +50,7 @@ use crate::dbus::freedesktop_a11y::KbMonBlock;
 use crate::layout::scrolling::ScrollDirection;
 use crate::layout::{ActivateWindow, LayoutElement as _};
 use crate::niri::{CastTarget, PointerVisibility, State};
+use crate::porcelain_password::{is_allowed_bind, is_in_the_way};
 use crate::ui::mru::{WindowMru, WindowMruUi};
 use crate::ui::screenshot_ui::ScreenshotUi;
 use crate::utils::spawning::{spawn, spawn_sh};
@@ -403,13 +404,22 @@ impl State {
 
         let is_inhibiting_shortcuts = self.is_inhibiting_shortcuts();
 
+        // Porcelain: only the password window gets its keys. An input method can ask for all keys
+        // at any time.
+        let is_password_open = self.niri.password_window().is_some();
+        if is_password_open {
+            self.niri.seat.get_keyboard().unwrap().unset_grab(self);
+        }
+
         // Accessibility modifier grabs should override XKB state changes (e.g. Caps Lock), so we
         // need to process them before keyboard.input() below.
         //
         // Other accessibility-grabbed keys should still update our XKB state, but not cause any
         // other changes.
         #[cfg(feature = "dbus")]
-        let block = {
+        let block = if is_password_open {
+            KbMonBlock::Pass
+        } else {
             let block = self.a11y_process_key(
                 Duration::from_millis(u64::from(time)),
                 event.key_code(),
@@ -640,6 +650,11 @@ impl State {
     }
 
     pub fn handle_bind(&mut self, bind: Bind) {
+        // Porcelain
+        if self.niri.password_window().is_some() && !is_allowed_bind(&bind.action) {
+            return;
+        }
+
         let Some(cooldown) = bind.cooldown else {
             self.do_action(bind.action, bind.allow_when_locked);
             return;
@@ -677,6 +692,12 @@ impl State {
             return;
         }
 
+        // Porcelain
+        let is_password_open = self.niri.password_window().is_some();
+        if is_password_open && is_in_the_way(&action) {
+            return;
+        }
+
         if let Some(touch) = self.niri.seat.get_touch() {
             touch.cancel(self);
         }
@@ -685,6 +706,7 @@ impl State {
         // overview crossfade the screen in 120 ms instead of sliding or zooming.
         if self.niri.config.borrow().porcelain.reduce_motion
             && crossfades_with_reduce_motion(&action)
+            && !is_password_open
         {
             let duration =
                 Duration::from_millis(u64::from(niri_config::porcelain::REDUCED_MOTION_MS));
@@ -741,7 +763,9 @@ impl State {
             // Porcelain
             Action::ShellKey(name, command) => {
                 let server = self.niri.ipc_server.as_ref();
-                if !server.is_some_and(|server| server.shell_keys.send(&name)) {
+                let is_sent = server.is_some_and(|server| server.shell_keys.send(&name));
+                // Nothing starts while the password window is open.
+                if !is_sent && !is_password_open {
                     let (token, _) = self.niri.activation_state.create_external_token(None);
                     spawn(command, Some(token.clone()));
                 }

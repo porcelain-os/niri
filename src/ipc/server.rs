@@ -357,6 +357,12 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
         Request::PickWindow => {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
+                // Porcelain: it would take the mouse.
+                if state.niri.password_window().is_some() {
+                    let _ = tx.send_blocking(None);
+                    return;
+                }
+
                 let pointer = state.niri.seat.get_pointer().unwrap();
                 let start_data = PointerGrabStartData {
                     focus: None,
