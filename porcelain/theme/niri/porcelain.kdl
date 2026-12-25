@@ -103,3 +103,17 @@ layer-rule {
         }
     }
 }
+
+// What a key changed (volume, brightness, language...), shown for a moment: a popup of the windows' glass,
+// round at the ends (radius.control).
+layer-rule {
+    match namespace="^porcelain-banner$"
+
+    popups {
+        geometry-corner-radius 99
+        background-effect {
+            blur true
+            glass "window"
+        }
+    }
+}

@@ -49,9 +49,15 @@ fn set_keyboard(f: &mut Fixture, json: &str) -> Result<(), String> {
 }
 
 /// A keyboard and a mouse that send what the test wants.
-struct Fake;
+pub struct Fake;
 
-struct FakeEvent {
+/// A key pressed or let go of.
+pub fn key_event(code: u32, pressed: bool) -> InputEvent<Fake> {
+    let event = FakeEvent { code, pressed };
+    InputEvent::Keyboard { event }
+}
+
+pub struct FakeEvent {
     code: u32,
     pressed: bool,
 }
@@ -128,7 +134,7 @@ impl PointerButtonEvent<Fake> for FakeEvent {
 }
 
 /// Scrolls down by 10 pixels.
-struct FakeScroll(AxisSource);
+pub struct FakeScroll(AxisSource);
 
 impl Event<Fake> for FakeScroll {
     fn time(&self) -> u64 {
@@ -323,8 +329,7 @@ impl Scene {
     }
 
     fn key(&mut self, code: u32, pressed: bool) {
-        let event = FakeEvent { code, pressed };
-        let event = InputEvent::<Fake>::Keyboard { event };
+        let event = key_event(code, pressed);
         self.f.niri_state().process_input_event(event);
         self.sync();
     }

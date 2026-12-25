@@ -211,7 +211,11 @@ impl Element for FramebufferEffectElement {
             rect.size -= Size::from((x, y)).upscale(2.);
             let mut rect = rect.intersection(self.visible)?;
             rect.loc -= self.geometry.loc;
-            Some(rect.to_physical_precise_down(scale))
+            // Rounded inwards. A strip thinner than a pixel, like in a pill, leaves nothing.
+            let rect = rect.to_physical(scale);
+            let from: Point<i32, Physical> = rect.loc.to_i32_ceil();
+            let to: Point<i32, Physical> = (rect.loc + rect.size).to_i32_floor();
+            (from.x < to.x && from.y < to.y).then(|| Rectangle::from_extremities(from, to))
         };
         let tall = strip(r, 0.);
         let wide = strip(0., r);

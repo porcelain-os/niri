@@ -752,7 +752,7 @@ impl LayoutElement for Mapped {
                 surface,
                 surface_off,
                 surface_anim_scale,
-                self.blur_config,
+                effect.glass_config(self.blur_config, |blur| blur),
                 popup_rules.geometry_corner_radius.unwrap_or_default(),
                 effect,
                 false,

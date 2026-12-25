@@ -111,6 +111,11 @@ pub enum Action {
     DebugToggleDamage,
     Spawn(#[knuffel(arguments)] Vec<String>),
     SpawnSh(#[knuffel(argument)] String),
+    /// Porcelain: tells the shell that this key was pressed; without a shell, runs the command.
+    ShellKey(
+        #[knuffel(argument)] String,
+        #[knuffel(arguments)] Vec<String>,
+    ),
     DoScreenTransition(#[knuffel(property(name = "delay-ms"))] Option<u16>),
     #[knuffel(skip)]
     ConfirmScreenshot {
@@ -899,7 +904,10 @@ where
             }
             match Action::decode_node(child, ctx) {
                 Ok(action) => {
-                    if !matches!(action, Action::Spawn(_) | Action::SpawnSh(_)) {
+                    if !matches!(
+                        action,
+                        Action::Spawn(_) | Action::SpawnSh(_) | Action::ShellKey(..)
+                    ) {
                         if let Some(node) = allow_when_locked_node {
                             ctx.emit_error(DecodeError::unexpected(
                                 node,

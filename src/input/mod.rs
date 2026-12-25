@@ -738,6 +738,14 @@ impl State {
                 let (token, _) = self.niri.activation_state.create_external_token(None);
                 spawn_sh(command, Some(token.clone()));
             }
+            // Porcelain
+            Action::ShellKey(name, command) => {
+                let server = self.niri.ipc_server.as_ref();
+                if !server.is_some_and(|server| server.shell_keys.send(&name)) {
+                    let (token, _) = self.niri.activation_state.create_external_token(None);
+                    spawn(command, Some(token.clone()));
+                }
+            }
             Action::DoScreenTransition(delay_ms) => {
                 self.backend.with_primary_renderer(|renderer| {
                     self.niri.do_screen_transition(renderer, delay_ms);

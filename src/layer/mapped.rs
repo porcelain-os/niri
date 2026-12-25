@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Duration;
 
 use niri_config::animations::{Curve, EasingParams, Kind as AnimKind};
 use niri_config::porcelain::theme;
@@ -32,7 +33,9 @@ use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderEleme
 use crate::render_helpers::surface::push_elements_from_surface_tree;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::{background_effect, RenderCtx};
-use crate::utils::{baba_is_float_offset, round_logical_in_physical};
+use crate::utils::{
+    baba_is_float_offset, get_monotonic_time, is_mapped, round_logical_in_physical,
+};
 
 #[derive(Debug)]
 pub struct MappedLayer {
@@ -100,11 +103,17 @@ struct ShownPopup {
     /// Where it was last drawn, relative to the layer surface, to snapshot it when it closes.
     offset: Point<i32, Logical>,
     xray_pos: XrayPos,
+    /// When it had its first picture.
+    since: Duration,
+    /// When the first frame that shows it reached the screen.
+    seen: Option<Duration>,
 }
 
 #[derive(Debug)]
 struct ClosingPopup {
     anim: Animation,
+    /// When the first frame that showed it reached the screen, if one did.
+    seen: Option<Duration>,
     /// Keeps the snapshot's texture.
     _buffer: OffscreenBuffer,
     /// The snapshot, relative to the layer surface.
@@ -178,6 +187,8 @@ impl MappedLayer {
     }
 
     pub fn update_render_elements(&mut self, size: Size<f64, Logical>) {
+        self.update_popups();
+
         // Round to physical pixels.
         let size = size
             .to_physical_precise_round(self.scale)
@@ -189,6 +200,69 @@ impl MappedLayer {
         // FIXME: is_active based on keyboard focus?
         self.shadow
             .update_render_elements(size, true, radius, self.scale, 1.);
+    }
+
+    /// Porcelain: starts opening the popups that have their first picture, and forgets the ones
+    /// that are gone.
+    ///
+    /// Before drawing, not while drawing them: niri asks first whether anything is animating. The
+    /// frame that starts the animation is still see-through, so nothing would draw the next one,
+    /// and on a still screen the popup would show only when it closes.
+    fn update_popups(&mut self) {
+        let mut motion = self.popup_motion.borrow_mut();
+        let mut present = Vec::new();
+        for (popup, offset) in PopupManager::popups_for_surface(self.surface.wl_surface()) {
+            if !is_mapped(popup.wl_surface()) {
+                continue;
+            }
+            present.push(popup.wl_surface().clone());
+            let shown = motion
+                .shown
+                .entry(popup.wl_surface().clone())
+                .or_insert_with(|| ShownPopup {
+                    open: matches!(popup, PopupKind::Xdg(_))
+                        .then(|| self.popup_animation(POPUP_OPEN_MS)),
+                    buffer: OffscreenBuffer::default(),
+                    offset,
+                    xray_pos: XrayPos::new(Point::default(), 1.),
+                    since: get_monotonic_time(),
+                    seen: None,
+                });
+            if shown.open.as_ref().is_some_and(|anim| anim.is_done()) {
+                shown.open = None;
+            }
+        }
+        motion.shown.retain(|key, _| present.contains(key));
+
+        motion.closing.retain(|closing| {
+            if closing.anim.is_done() {
+                let name = self.surface.namespace();
+                match closing.seen {
+                    Some(seen) => {
+                        let time = self.clock.now_unadjusted().saturating_sub(seen);
+                        debug!("popup of {name} gone after {} ms", time.as_millis());
+                    }
+                    None => debug!("popup of {name} gone, only its closing was on screen"),
+                }
+            }
+            !closing.anim.is_done()
+        });
+    }
+
+    /// Porcelain: a frame reaches the screen at `time`: logs the popups that show for the first
+    /// time.
+    pub fn popups_presented(&self, time: Duration) {
+        for shown in self.popup_motion.borrow_mut().shown.values_mut() {
+            let visible = shown.open.as_ref().is_none_or(|anim| anim.value() > 0.);
+            if visible && shown.seen.is_none() {
+                shown.seen = Some(time);
+                debug!(
+                    "popup of {} on screen {} ms after its first picture",
+                    self.surface.namespace(),
+                    time.saturating_sub(shown.since).as_millis(),
+                );
+            }
+        }
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
@@ -254,6 +328,7 @@ impl MappedLayer {
         match buffer.render(ctx.renderer, Scale::from(self.scale), &elements) {
             Ok((elem, _, _)) => self.popup_motion.borrow_mut().closing.push(ClosingPopup {
                 anim: self.popup_animation(POPUP_CLOSE_MS),
+                seen: shown.seen,
                 _buffer: buffer,
                 elem,
                 glass: self.last_popup_glass(popup, shown.offset),
@@ -330,7 +405,7 @@ impl MappedLayer {
             self.scale,
             popup.wl_surface(),
             popup_geo.loc.upscale(-1).to_f64(),
-            self.blur_config,
+            effect.glass_config(self.blur_config, |blur| blur),
             popup_rules.geometry_corner_radius.unwrap_or_default(),
             effect,
         )
@@ -373,7 +448,7 @@ impl MappedLayer {
             surface,
             surface_off,
             surface_anim_scale,
-            self.blur_config,
+            effect.glass_config(self.blur_config, |blur| blur),
             popup_rules.geometry_corner_radius.unwrap_or_default(),
             effect,
             false,
@@ -520,7 +595,9 @@ impl MappedLayer {
             surface,
             surface_off,
             surface_anim_scale,
-            self.blur_config.large(),
+            self.rules
+                .background_effect
+                .glass_config(self.blur_config, niri_config::Blur::large),
             radius,
             self.rules.background_effect,
             should_block_out,
@@ -550,23 +627,14 @@ impl MappedLayer {
 
         // Porcelain: popups fade and grow in, and fade out after they close.
         let mut motion = self.popup_motion.borrow_mut();
-        let mut present = Vec::new();
         let surface = self.surface.wl_surface();
         for (popup, offset) in PopupManager::popups_for_surface(surface) {
-            let key = popup.wl_surface().clone();
-            present.push(key.clone());
-            let shown = motion.shown.entry(key).or_insert_with(|| ShownPopup {
-                open: matches!(popup, PopupKind::Xdg(_))
-                    .then(|| self.popup_animation(POPUP_OPEN_MS)),
-                buffer: OffscreenBuffer::default(),
-                offset,
-                xray_pos,
-            });
+            // Without a picture yet, there's nothing to draw.
+            let Some(shown) = motion.shown.get_mut(popup.wl_surface()) else {
+                continue;
+            };
             shown.offset = offset;
             shown.xray_pos = xray_pos;
-            if shown.open.as_ref().is_some_and(|anim| anim.is_done()) {
-                shown.open = None;
-            }
 
             let Some(anim) = &shown.open else {
                 self.push_popup(ctx.r(), ns, &popup, location, offset, xray_pos, push);
@@ -625,10 +693,8 @@ impl MappedLayer {
                 }
             }
         }
-        motion.shown.retain(|key, _| present.contains(key));
 
         // Closed popups fade out.
-        motion.closing.retain(|closing| !closing.anim.is_done());
         for closing in &motion.closing {
             let alpha = 1. - closing.anim.clamped_value().clamp(0., 1.) as f32;
             let elem = RescaleRenderElement::from_element(
