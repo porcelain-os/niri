@@ -131,6 +131,8 @@ pub enum Request {
     /// value again. If a value is bad, the reply is an error and nothing changes. Porcelain's
     /// settings daemon sends it from the user's settings.
     SetInput(InputSettings),
+    /// Porcelain: request information about the connected touchpads.
+    Touchpads,
     /// Porcelain: receive the shell's keys, such as volume and brightness (`shell-key` binds).
     ///
     /// The compositor replies with `Reply::Ok(Response::Handled)`, then sends a [`ShellMessage`]
@@ -195,6 +197,8 @@ pub enum Response {
     OverviewState(Overview),
     /// Information about screencasts.
     Casts(Vec<Cast>),
+    /// Porcelain: information about the connected touchpads.
+    Touchpads(Vec<Touchpad>),
 }
 
 /// Porcelain: the appearance settings.
@@ -251,10 +255,38 @@ pub struct TouchpadSettings {
     pub scroll_speed: Option<f64>,
     /// Swap the left and the right button.
     pub left_handed: Option<bool>,
+    /// What makes pressing the touchpad down a right click.
+    pub right_click: Option<RightClick>,
     /// A tap is a click.
     pub tap_to_click: Option<bool>,
     /// Ignore the touchpad while typing.
     pub ignore_while_typing: Option<bool>,
+}
+
+/// Porcelain: what makes pressing a touchpad down a right click.
+///
+/// A touchpad that can't do the chosen one keeps its default.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RightClick {
+    /// Pressing its bottom right corner.
+    Corner,
+    /// Pressing it with two fingers.
+    TwoFingers,
+    /// Any other value: the config's, or else the touchpad's default.
+    #[serde(other)]
+    Unknown,
+}
+
+/// Porcelain: a connected touchpad.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+pub struct Touchpad {
+    /// Its name in the kernel.
+    pub name: String,
+    /// What it can do for [`TouchpadSettings::right_click`]. Empty if it has buttons of its own.
+    pub right_click: Vec<RightClick>,
 }
 
 /// Porcelain: settings for the keyboard.

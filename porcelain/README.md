@@ -89,13 +89,17 @@ upstream.
   over the config's `input {}` section, live, through config reloads, until niri
   exits. Each request replaces the one before; what it leaves out has the
   config's value. A bad value is answered with an error and changes nothing.
-  Trackpoints and trackballs follow the mouse. The layouts replace the config's
+  Trackpoints and trackballs follow the mouse. A touchpad's `right_click`, for
+  pressing it down, is `corner` (bottom right) or `two_fingers`; anything else
+  counts as left out. The request `Touchpads` lists the connected touchpads and
+  which of the two each can do (neither, if it has buttons of its own). The
+  layouts replace the config's
   or the system's (locale1), and the shortcut to switch them any `grp:` option
   there. niri handles Super+Space and Alt+Shift itself, because the keymap
   options for them break other keys (Alt+Shift+Tab, Space with AltGr); Caps
   Lock is a keymap option. Code: `src/porcelain_input.rs`, tests:
-  `src/tests/porcelain_input.rs`. One test needs root and /dev/uinput, because
-  it makes real devices for libinput:
+  `src/tests/porcelain_input.rs`. Two tests need root and /dev/uinput, because
+  they make real devices for libinput:
   `cargo test porcelain_input -- --ignored`.
 - Shortcuts with a letter work when no layout has Latin letters (only Greek or
   Russian, for example): the US letter in the same place counts.
