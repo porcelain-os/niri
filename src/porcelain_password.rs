@@ -126,7 +126,8 @@ fn group_of_listener(listener: &Path) -> Option<u32> {
     is_good.then(|| file.gid())
 }
 
-/// Whether the group exists and has no members.
+/// Whether nobody is a member of the group. One without a name has no members: on an updated
+/// computer, the system gives it its name only later. If that can't be found out, it's a no.
 fn is_empty_group(group: u32) -> bool {
     let mut buffer = vec![0; 1024];
     loop {
@@ -147,8 +148,12 @@ fn is_empty_group(group: u32) -> bool {
             buffer.resize(buffer.len() * 2, 0);
             continue;
         }
+        if found.is_null() {
+            // What it says when there is no such group.
+            return matches!(res, 0 | libc::ENOENT | libc::ESRCH);
+        }
         // SAFETY: when it's found, the members are a list that ends with a null pointer.
-        return res == 0 && !found.is_null() && unsafe { (*entry.gr_mem).is_null() };
+        return unsafe { (*entry.gr_mem).is_null() };
     }
 }
 

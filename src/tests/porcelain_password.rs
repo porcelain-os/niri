@@ -1015,7 +1015,7 @@ mod as_root {
         let path = file(0, GROUP_WITH_MEMBER, 0o2755);
         assert!(!check(&path, GROUP_WITH_MEMBER), "group with a member");
         let path = file(0, GROUP_WITHOUT_NAME, 0o2755);
-        assert!(!check(&path, GROUP_WITHOUT_NAME), "no such group");
+        assert!(check(&path, GROUP_WITHOUT_NAME), "it can't have members");
         assert!(!check(&temp_path("missing"), GROUP), "missing");
         let link = temp_path("link");
         symlink(&good, &link).unwrap();
