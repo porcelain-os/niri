@@ -239,6 +239,9 @@ impl Niri {
 impl State {
     /// The password window opened: ends everything that has the keyboard or the mouse.
     pub fn on_password_window_opened(&mut self) {
+        // They were typed before it opened.
+        self.release_waiting_keys();
+
         self.niri.exit_confirm_dialog.hide();
         self.niri.hotkey_overlay.hide();
         self.niri.cancel_mru();

@@ -58,6 +58,18 @@ pub fn key_event(code: u32, pressed: bool) -> InputEvent<Fake> {
     InputEvent::Keyboard { event }
 }
 
+/// A mouse button pressed or let go of.
+pub fn button_event(code: u32, pressed: bool) -> InputEvent<Fake> {
+    let event = FakeEvent { code, pressed };
+    InputEvent::PointerButton { event }
+}
+
+/// The wheel, turned one step.
+pub fn wheel_event() -> InputEvent<Fake> {
+    let event = FakeScroll(AxisSource::Wheel);
+    InputEvent::PointerAxis { event }
+}
+
 pub struct FakeEvent {
     code: u32,
     pressed: bool,

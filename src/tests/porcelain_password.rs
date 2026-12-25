@@ -18,6 +18,8 @@ use smithay::desktop::LayerSurface;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1;
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::ExtSessionLockV1;
+use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
+use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
@@ -73,7 +75,7 @@ const BLUE: [u8; 3] = [0, 0, 255];
 
 /// An object of the test's client that has nothing to say.
 #[derive(Clone)]
-struct Quiet;
+pub struct Quiet;
 
 macro_rules! quiet {
     ($($interface:ty),*) => {$(
@@ -94,6 +96,8 @@ quiet!(
     WlSeat,
     ExtSessionLockManagerV1,
     ExtSessionLockV1,
+    ZwpKeyboardShortcutsInhibitManagerV1,
+    ZwpKeyboardShortcutsInhibitorV1,
     ZwlrVirtualPointerManagerV1,
     ZwlrVirtualPointerV1,
     ZwpVirtualKeyboardManagerV1,
@@ -125,7 +129,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, Grabbed> for client::State {
     }
 }
 
-fn global<I: Proxy + 'static>(f: &mut Fixture, id: ClientId) -> I
+pub fn global<I: Proxy + 'static>(f: &mut Fixture, id: ClientId) -> I
 where
     client::State: Dispatch<I, Quiet>,
 {
@@ -143,7 +147,7 @@ fn add_client(f: &mut Fixture, trusted: bool) -> ClientId {
 }
 
 /// A layer surface at the window's place, in one color.
-fn open_layer(
+pub fn open_layer(
     f: &mut Fixture,
     id: ClientId,
     (w, h): (i32, i32),
@@ -263,7 +267,7 @@ impl Asking {
     }
 }
 
-fn press(f: &mut Fixture, codes: &[u32]) {
+pub fn press(f: &mut Fixture, codes: &[u32]) {
     let down = codes.iter().map(|code| (*code, true));
     let up = codes.iter().rev().map(|code| (*code, false));
     for (code, pressed) in down.chain(up) {
@@ -276,7 +280,7 @@ fn press(f: &mut Fixture, codes: &[u32]) {
 }
 
 /// What the app wrote since the last time.
-fn written(app: &SharedApp) -> String {
+pub fn written(app: &SharedApp) -> String {
     std::mem::take(&mut app.lock().unwrap().text)
 }
 
@@ -622,20 +626,26 @@ fn the_mouse_finds_it_first() {
     }
 }
 
+/// Locks the screen, and shows nothing on it.
+pub fn lock_screen(f: &mut Fixture) -> (ClientId, ExtSessionLockV1) {
+    let id = f.add_client();
+    let manager: ExtSessionLockManagerV1 = global(f, id);
+    let lock = manager.lock(&f.client(id).qh, Quiet);
+    let start = Instant::now();
+    while !f.niri().is_locked() {
+        assert!(start.elapsed() < Duration::from_secs(10), "it doesn't lock");
+        f.roundtrip(id);
+    }
+    (id, lock)
+}
+
 /// The lock screen stays above it, and everything ends again when the screen is unlocked.
 #[test]
 fn the_lock_screen_is_above() {
     let mut s = app_and_shortcut();
     ask(&mut s.f, true);
 
-    let id = s.f.add_client();
-    let manager: ExtSessionLockManagerV1 = global(&mut s.f, id);
-    let lock = manager.lock(&s.f.client(id).qh, Quiet);
-    let start = Instant::now();
-    while !s.f.niri().is_locked() {
-        assert!(start.elapsed() < Duration::from_secs(10), "it doesn't lock");
-        s.f.roundtrip(id);
-    }
+    let (id, lock) = lock_screen(&mut s.f);
     assert!(s.f.niri().password_window().is_none());
     let pos = Point::from((f64::from(X + 1), f64::from(Y + 1)));
     assert!(s.f.niri().contents_under(pos).surface.is_none());

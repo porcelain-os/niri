@@ -128,6 +128,7 @@ use crate::dbus::gnome_shell_introspect::{self, IntrospectToNiri, NiriToIntrospe
 use crate::dbus::gnome_shell_screenshot::{NiriToScreenshot, ScreenshotToNiri};
 use crate::frame_clock::FrameClock;
 use crate::handlers::{configure_lock_surface, XDG_ACTIVATION_TOKEN_TIMEOUT};
+use crate::input::mod_alone::ModAlone;
 use crate::input::pick_color_grab::PickColorGrab;
 use crate::input::scroll_swipe_gesture::ScrollSwipeGesture;
 use crate::input::scroll_tracker::ScrollTracker;
@@ -211,6 +212,8 @@ pub struct Niri {
     /// Porcelain: the input settings set through IPC (`Request::SetInput`), over the config's
     /// `input {}` section.
     pub input_settings: crate::porcelain_input::InputSettings,
+    /// Porcelain: Mod pressed and let go of alone.
+    pub mod_alone: ModAlone,
     /// Porcelain: the program that starts the password window. Always
     /// [`porcelain_password::LISTENER`], but for a test.
     pub password_listener: PathBuf,
@@ -829,6 +832,8 @@ impl State {
         self.niri.popups.cleanup();
         self.refresh_popup_grab();
         self.update_keyboard_focus();
+        // Porcelain
+        self.release_waiting_keys_if_focus_moved();
 
         // Should be called before refresh_layout() because that one will refresh other window
         // states and then send a pending configure.
@@ -2590,6 +2595,7 @@ impl Niri {
             config_file_watcher: None,
             porcelain_override: None,
             input_settings: Default::default(),
+            mod_alone: Default::default(),
             password_listener: PathBuf::from(porcelain_password::LISTENER),
             virtual_buttons_down: Vec::new(),
             #[cfg(test)]

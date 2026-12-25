@@ -106,6 +106,15 @@ upstream.
 - People see the Super key as "Engine key" (the shortcut overview, also when a
   screen reader reads it). The name is in one place, `SUPER_KEY_NAME` in
   `src/porcelain.rs`. Configs, binds and IPC keep saying `Super`.
+- `Mod { ... }` in the binds is Mod pressed and let go of alone; Porcelain's
+  opens the search. It acts when the key comes up, not if any other key, a
+  mouse button, the wheel, a finger or a pen was used meanwhile, and not while
+  the screen is locked, the password window is open or a program has the
+  shortcuts for itself (`allow-inhibiting=false` changes the last one). If it
+  starts something, keys typed right after it wait until something else has the
+  keyboard, half a second at most, so no letter gets lost. At the `debug` log
+  level, niri logs how long that took. Code: `src/input/mod_alone.rs`, tests:
+  `src/tests/porcelain_mod_alone.rs`.
 - Keys for the shell, such as volume and brightness: the bind action
   `shell-key "volume-up" "wpctl" "set-volume" ...` has a name and a command.
   While a shell listens (the IPC request `ShellKeys`, on a connection of its

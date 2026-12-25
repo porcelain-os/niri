@@ -40,6 +40,7 @@ use smithay::wayland::pointer_constraints::{with_pointer_constraint, PointerCons
 use smithay::wayland::tablet_manager::{TabletDescriptor, TabletSeatTrait};
 use touch_overview_grab::TouchOverviewGrab;
 
+use self::mod_alone::KeyPress;
 use self::move_grab::MoveGrab;
 use self::pick_color_grab::PickColorGrab;
 use self::pick_window_grab::PickWindowGrab;
@@ -57,6 +58,7 @@ use crate::utils::spawning::{spawn, spawn_sh};
 use crate::utils::{center, get_monotonic_time, CastSessionId, ResizeEdge};
 
 pub mod backend_ext;
+pub mod mod_alone;
 pub mod move_grab;
 pub mod pick_color_grab;
 pub mod pick_window_grab;
@@ -158,13 +160,15 @@ impl State {
         ) {
             self.niri.input_settings.alt_shift.interrupt();
         }
+        self.watch_pointer(&event);
 
         let mut consumed_by_a11y = false;
         use InputEvent::*;
         match event {
             DeviceAdded { device } => self.on_device_added(device),
             DeviceRemoved { device } => self.on_device_removed(device),
-            Keyboard { event } => self.on_keyboard::<I>(event, &mut consumed_by_a11y),
+            // Porcelain: for Mod alone.
+            Keyboard { event } => self.on_key(KeyPress::new::<I>(&event), &mut consumed_by_a11y),
             PointerMotion { event } => self.on_pointer_motion::<I>(event),
             PointerMotionAbsolute { event } => self.on_pointer_motion_absolute::<I>(event),
             PointerButton { event } => self.on_pointer_button::<I>(event),
@@ -374,15 +378,11 @@ impl State {
             .is_some_and(KeyboardShortcutsInhibitor::is_active)
     }
 
-    fn on_keyboard<I: InputBackend>(
-        &mut self,
-        event: I::KeyboardKeyEvent,
-        consumed_by_a11y: &mut bool,
-    ) {
+    fn on_keyboard(&mut self, event: KeyPress, consumed_by_a11y: &mut bool) {
         let mod_key = self.backend.mod_key(&self.niri.config.borrow());
 
         let serial = SERIAL_COUNTER.next_serial();
-        let time = Event::time_msec(&event);
+        let time = event.time;
         let pressed = event.state() == KeyState::Pressed;
 
         // Stop bind key repeat on any release. This won't work 100% correctly in cases like:
@@ -489,6 +489,9 @@ impl State {
                         return FilterResult::Intercept(None);
                     }
                 }
+
+                // Porcelain
+                this.watch_mod_key(raw, key_code, pressed, mod_key, is_inhibiting_shortcuts);
 
                 if this.niri.exit_confirm_dialog.is_open() && pressed {
                     if raw == Some(Keysym::Return) {
