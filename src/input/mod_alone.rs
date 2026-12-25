@@ -87,6 +87,13 @@ fn scrolls<I: InputBackend>(event: &I::PointerAxisEvent) -> bool {
     })
 }
 
+#[cfg(test)]
+impl ModAlone {
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+}
+
 impl State {
     /// A key from a keyboard, before anything else sees it.
     pub fn on_key(&mut self, key: KeyPress, consumed_by_a11y: &mut bool) {
@@ -158,7 +165,7 @@ impl State {
             || niri.screenshot_ui.is_open() && !allowed_during_screenshot(&bind.action)
             || is_inhibiting_shortcuts && bind.allow_inhibiting;
         !is_locked_out
-            && niri.password_window().is_none()
+            && niri.asking_password_window().is_none()
             && !niri.exit_confirm_dialog.is_open()
             && !niri.window_mru_ui.is_open()
             && niri.mod_alone.buttons.is_empty()

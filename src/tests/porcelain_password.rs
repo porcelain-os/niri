@@ -20,6 +20,11 @@ use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_se
 use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::ExtSessionLockV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
+use smithay::reexports::wayland_protocols::wp::pointer_constraints::zv1::client::zwp_confined_pointer_v1::ZwpConfinedPointerV1;
+use smithay::reexports::wayland_protocols::wp::pointer_constraints::zv1::client::zwp_locked_pointer_v1::ZwpLockedPointerV1;
+use smithay::reexports::wayland_protocols::wp::pointer_constraints::zv1::client::zwp_pointer_constraints_v1::{
+    Lifetime, ZwpPointerConstraintsV1,
+};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_popup::XdgPopup;
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_positioner::{Anchor, Gravity};
 use smithay::reexports::wayland_protocols::xdg::shell::client::xdg_surface::XdgSurface;
@@ -30,9 +35,12 @@ use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_lay
 use smithay::reexports::wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use smithay::reexports::wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface as ServerSurface;
-use smithay::utils::{Point, Scale, Transform};
+use smithay::reexports::wayland_server::Resource as _;
+use smithay::utils::{Point, Rectangle, Scale, Transform};
 use smithay::wayland::compositor::with_states;
+use smithay::wayland::pointer_constraints::with_pointer_constraint;
 use wayland_client::protocol::wl_keyboard::KeyState;
+use wayland_client::protocol::wl_pointer::WlPointer;
 use wayland_client::protocol::wl_registry::WlRegistry;
 use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::protocol::wl_surface::WlSurface;
@@ -47,12 +55,13 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboar
 
 use super::client::{LayerConfigureProps, LayerMargin};
 use super::porcelain_glass::{self, picture, H, W};
-use super::porcelain_input::{key_event, listen, scene, Scene, SharedApp};
+use super::porcelain_input::{key_event, listen, motion_event, scene, Scene, SharedApp};
 use super::porcelain_popup_glass::Popup;
 use super::*;
 use crate::niri::{DndIcon, NewClient};
 use crate::porcelain_password::{
-    is_allowed_bind, is_from_listener, is_in_the_way, is_password_surface, Identity, LISTENER,
+    is_allowed_bind, is_from_listener, is_in_the_way, is_password_surface, why_nobody_is_trusted,
+    Identity, LISTENER,
 };
 use crate::render_helpers::{render_to_vec, RenderCtx, RenderTarget};
 use crate::utils::id::IdCounter;
@@ -93,7 +102,11 @@ macro_rules! quiet {
     )*};
 }
 quiet!(
+    WlPointer,
     WlSeat,
+    ZwpConfinedPointerV1,
+    ZwpLockedPointerV1,
+    ZwpPointerConstraintsV1,
     ExtSessionLockManagerV1,
     ExtSessionLockV1,
     ZwpKeyboardShortcutsInhibitManagerV1,
@@ -240,12 +253,23 @@ fn ask(f: &mut Fixture, trusted: bool) -> Asking {
     }
 }
 
-/// For other tests: opens it, and it stays open.
-pub fn open(f: &mut Fixture) {
-    ask(f, true);
+/// For other tests: opens it, and it stays open. Returns what it's told about the keyboard.
+pub fn open(f: &mut Fixture) -> SharedApp {
+    ask(f, true).app
 }
 
 impl Asking {
+    /// What the window does as soon as it's over, before it fades out, or to ask again.
+    fn set_keyboard(&self, f: &mut Fixture, keyboard: KeyboardInteractivity) {
+        let layer = f.client(self.id).layer(&self.surface);
+        layer.set_configure_props(LayerConfigureProps {
+            kb_interactivity: Some(keyboard),
+            ..Default::default()
+        });
+        layer.commit();
+        f.double_roundtrip(self.id);
+    }
+
     fn close(self, f: &mut Fixture) {
         self.popup.0.destroy();
         self.popup.1.destroy();
@@ -343,6 +367,59 @@ fn normal_again_once_it_closes() {
     assert_eq!(written(&s.app), "");
     asking.close(&mut s.f);
     assert_back_to_normal(&mut s);
+}
+
+/// While it fades out, people type on.
+#[test]
+fn normal_again_while_it_fades_out() {
+    let mut s = app_and_shortcut();
+    let id = s.f.add_client();
+    let manager: ZwlrVirtualPointerManagerV1 = global(&mut s.f, id);
+    let mouse = manager.create_virtual_pointer(None, &s.f.client(id).qh, Quiet);
+    let asking = ask(&mut s.f, true);
+    let location = |s: &mut Scene| s.f.niri().seat.get_pointer().unwrap().current_location();
+    let before = location(&mut s);
+
+    asking.set_keyboard(&mut s.f, KeyboardInteractivity::None);
+    assert!(s.f.niri().password_window().is_some(), "still on top");
+    assert!(s.f.niri().asking_password_window().is_none());
+    press(&mut s.f, &[KEY_A]);
+    assert_eq!(written(&s.app), "a");
+    assert_eq!(written(&asking.app), "");
+    press(&mut s.f, &[KEY_LEFTMETA, KEY_O]);
+    assert!(s.f.niri().layout.is_overview_open());
+    press(&mut s.f, &[KEY_LEFTMETA, KEY_O]);
+    mouse.motion(0, 5., 5.);
+    mouse.frame();
+    s.f.double_roundtrip(id);
+    assert_ne!(location(&mut s), before);
+
+    // The next question, in a new window or in the same one, is protected again.
+    let second = ask(&mut s.f, true);
+    assert!(s.f.niri().asking_password_window().is_some());
+    press(&mut s.f, &[KEY_A]);
+    assert_eq!(written(&second.app), "a");
+    second.close(&mut s.f);
+    s.f.niri().exit_confirm_dialog.show();
+    asking.set_keyboard(&mut s.f, KeyboardInteractivity::Exclusive);
+    assert!(!s.f.niri().exit_confirm_dialog.is_open());
+    press(&mut s.f, &[KEY_A]);
+    assert_eq!(written(&asking.app), "a");
+    assert_eq!(written(&s.app), "");
+
+    asking.close(&mut s.f);
+    assert_back_to_normal(&mut s);
+}
+
+/// It counts from the start, even if it doesn't ask for the keyboard yet.
+#[test]
+fn the_start_is_not_open() {
+    let mut s = app_and_shortcut();
+    let id = add_client(&mut s.f, true);
+    open_layer(&mut s.f, id, (2, 2), RED, KeyboardInteractivity::None);
+    assert!(s.f.niri().asking_password_window().is_some());
+    press(&mut s.f, &[KEY_A]);
+    assert_eq!(written(&s.app), "");
 }
 
 #[test]
@@ -596,6 +673,85 @@ fn virtual_mice_are_ignored() {
     asking.close(&mut s.f);
     assert!(s.f.niri().takes_virtual_button(BTN_LEFT, true));
     assert!(s.f.niri().takes_virtual_button(BTN_LEFT, false));
+
+    // Presses without an end don't fill the memory.
+    for _ in 0..2 {
+        for button in 0..5000 {
+            s.f.niri().takes_virtual_button(button, true);
+        }
+    }
+    assert!(s.f.niri().virtual_buttons_down.len() <= 0x300);
+    assert!(s.f.niri().takes_virtual_button(BTN_LEFT, false));
+}
+
+/// A game that holds the mouse, elsewhere on the screen.
+#[test]
+fn a_held_mouse_is_let_go() {
+    for (locks, trusted) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut s = app_and_shortcut();
+        let id = s.id;
+        let manager: ZwpPointerConstraintsV1 = global(&mut s.f, id);
+        let seat: WlSeat = global(&mut s.f, id);
+        let client = s.f.client(id);
+        let surface = client.state.windows[0].surface.clone();
+        let pointer = seat.get_pointer(&client.qh, Quiet);
+
+        // Somewhere in the app's window, but beside the password window.
+        let places = (0..1280 * 720).step_by(7).map(|i| (i % 1280, i / 1280));
+        let mut places = places.map(|(x, y)| Point::from((f64::from(x), f64::from(y))));
+        let window = Rectangle::new((X, Y).into(), (POPUP_W, POPUP_H).into()).to_f64();
+        let place = places.find(|pos| {
+            let under = s.f.niri().contents_under(*pos).surface;
+            !window.contains(*pos)
+                && under.is_some_and(|(s, _)| s.id().protocol_id() == surface.id().protocol_id())
+        });
+        let place = place.unwrap();
+        s.f.niri_state().move_cursor(place);
+
+        let qh = s.f.client(id).qh.clone();
+        let lifetime = Lifetime::Persistent;
+        if locks {
+            manager.lock_pointer(&surface, &pointer, None, lifetime, &qh, Quiet);
+        } else {
+            manager.confine_pointer(&surface, &pointer, None, lifetime, &qh, Quiet);
+        }
+        s.f.double_roundtrip(id);
+
+        // Moves the mouse to the password window.
+        let goal = Point::from((f64::from(X + POPUP_W / 2), f64::from(Y + POPUP_H / 2)));
+        let reaches_it = |s: &mut Scene| {
+            s.f.niri_state().move_cursor(place);
+            let way = goal - place;
+            for _ in 0..4 {
+                let event = motion_event(way.x / 4., way.y / 4.);
+                s.f.niri_state().process_input_event(event);
+            }
+            let pointer = s.f.niri().seat.get_pointer().unwrap();
+            let off = pointer.current_location() - goal;
+            off.x.abs() < 1. && off.y.abs() < 1.
+        };
+        let is_active = |s: &mut Scene| {
+            let pointer = s.f.niri().seat.get_pointer().unwrap();
+            let surface = pointer.current_focus();
+            surface.is_some_and(|surface| {
+                with_pointer_constraint(&surface, &pointer, |constraint| {
+                    constraint.is_some_and(|constraint| constraint.is_active())
+                })
+            })
+        };
+        assert!(is_active(&mut s));
+
+        let asking = ask(&mut s.f, trusted);
+        assert_eq!(is_active(&mut s), !trusted);
+        assert_eq!(reaches_it(&mut s), trusted);
+        s.f.double_roundtrip(id);
+
+        // It comes back when the mouse is over the app again.
+        asking.close(&mut s.f);
+        s.f.niri_state().move_cursor(place);
+        s.f.double_roundtrip(id);
+        assert!(is_active(&mut s));
+    }
 }
 
 /// Clicks go to the window even where another one covers it.
@@ -1003,38 +1159,69 @@ mod as_root {
         assert!(is_from_listener(&ours, &good, Some(&own)));
         assert!(!is_from_listener(&ours, &good, Some(&member)));
 
-        // The file.
-        let check = |path: &Path, group| {
+        // The file. What the log says about it at the start agrees.
+        let why = |path: &Path, group| {
             let (ours, _theirs) = socket.connect(USER, group);
             let is_trusted = is_from_listener(&ours, path, Some(&own));
+            let why = why_nobody_is_trusted(path, Some(&own));
+            assert_eq!(is_trusted, why.is_none());
             if path.is_dir() {
                 fs::remove_dir(path).unwrap();
             } else {
-                let _ = fs::remove_file(path);
+                fs::remove_file(path).unwrap();
             }
-            is_trusted
+            why.unwrap_or_default()
         };
-        assert!(check(&file(0, GROUP, 0o2755), GROUP));
-        assert!(check(&file(0, GROUP, 0o2711), GROUP));
-        assert!(!check(&file(USER, GROUP, 0o2755), GROUP), "not root's");
-        assert!(!check(&file(0, GROUP, 0o755), GROUP), "not setgid");
-        assert!(!check(&file(0, GROUP, 0o2745), GROUP), "not for the group");
-        assert!(!check(&file(0, GROUP, 0o2775), GROUP), "group can write");
-        assert!(!check(&file(0, GROUP, 0o2757), GROUP), "all can write");
-        assert!(!check(&file(0, 0, 0o2755), 0), "root's group");
-        let path = file(0, GROUP_WITH_MEMBER, 0o2755);
-        assert!(!check(&path, GROUP_WITH_MEMBER), "group with a member");
-        let path = file(0, GROUP_WITHOUT_NAME, 0o2755);
-        assert!(check(&path, GROUP_WITHOUT_NAME), "it can't have members");
-        assert!(!check(&temp_path("missing"), GROUP), "missing");
+        let good_mode = 0o2755;
+        assert_eq!(why(&file(0, GROUP, good_mode), GROUP), "");
+        assert_eq!(why(&file(0, GROUP, 0o2711), GROUP), "");
+        for (user, group, mode, reason) in [
+            (USER, GROUP, good_mode, "its owner is 1000, not root"),
+            (0, GROUP, 0o755, "its mode is 755, so it isn't setgid"),
+            // Not for the group.
+            (0, GROUP, 0o2745, "its mode is 2745, so it isn't setgid"),
+            (
+                0,
+                GROUP,
+                0o2775,
+                "its mode is 2775, so others can change it",
+            ),
+            (
+                0,
+                GROUP,
+                0o2757,
+                "its mode is 2757, so others can change it",
+            ),
+            (0, 0, good_mode, "its group is root's"),
+            (
+                0,
+                GROUP_WITH_MEMBER,
+                good_mode,
+                "its group, 781, has members",
+            ),
+            // It can't have members.
+            (0, GROUP_WITHOUT_NAME, good_mode, ""),
+        ] {
+            assert_eq!(why(&file(user, group, mode), group), reason);
+        }
         let link = temp_path("link");
         symlink(&good, &link).unwrap();
-        assert!(!check(&link, GROUP), "a link");
+        assert_eq!(why(&link, GROUP), "it isn't a file");
         let dir = temp_path("dir");
         fs::create_dir(&dir).unwrap();
         chown(&dir, Some(0), Some(GROUP)).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o2755)).unwrap();
-        assert!(!check(&dir, GROUP), "a folder");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(good_mode)).unwrap();
+        assert_eq!(why(&dir, GROUP), "it isn't a file");
+
+        // Without it, there is nothing to say.
+        let missing = temp_path("missing");
+        let (ours, _theirs) = socket.connect(USER, GROUP);
+        assert!(!is_from_listener(&ours, &missing, Some(&own)));
+        assert_eq!(why_nobody_is_trusted(&missing, Some(&own)), None);
+
+        let reason = why_nobody_is_trusted(&good, Some(&member)).unwrap();
+        assert_eq!(reason, "niri itself has its group, 780");
+        assert!(why_nobody_is_trusted(&good, None).is_some());
         fs::remove_file(&good).unwrap();
     }
 

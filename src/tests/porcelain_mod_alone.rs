@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use client::ClientId;
+use smithay::reexports::wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1;
 use smithay::reexports::wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::KeyboardInteractivity;
 use smithay::reexports::wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
@@ -85,6 +86,12 @@ fn not_when_it_was_held_for_something() {
         assert!(!s.f.niri().layout.is_overview_open(), "{codes:?}");
         assert!(opens(&mut s, &[KEY_LEFTMETA]), "the next time");
     }
+    // A key that niri never saw go down.
+    key(&mut s, KEY_LEFTMETA, true);
+    key(&mut s, KEY_A, false);
+    assert!(!s.f.niri().layout.is_overview_open());
+    key(&mut s, KEY_LEFTMETA, false);
+    assert!(!s.f.niri().layout.is_overview_open());
 
     let button = |s: &mut Scene, pressed| {
         let event = button_event(BTN_LEFT, pressed);
@@ -258,14 +265,33 @@ fn letters_never_reach_a_password() {
     let typed = [KEY_LEFTMETA, KEY_A, KEY_LEFTMETA, KEY_B];
 
     let mut s = scene(SEARCH);
-    typed.map(|code| press(&mut s.f, &[code]));
+    for code in typed {
+        press(&mut s.f, &[code]);
+    }
     porcelain_password::open(&mut s.f);
     s.f.double_roundtrip(s.id);
     assert_eq!(written(&s.app), "ab");
 
     let mut s = scene(SEARCH);
-    typed.map(|code| press(&mut s.f, &[code]));
-    let (_, _lock) = lock_screen(&mut s.f);
+    for code in typed {
+        press(&mut s.f, &[code]);
+    }
+    let id = s.f.add_client();
+    let manager: ExtSessionLockManagerV1 = global(&mut s.f, id);
+    let _lock = manager.lock(&s.f.client(id).qh, Quiet);
+    s.f.double_roundtrip(id);
     s.f.double_roundtrip(s.id);
     assert_eq!(written(&s.app), "ab");
+    assert!(!s.f.niri().is_locked(), "too late to tell");
+
+    // Nor does Mod hold up a password.
+    let mut s = scene(SEARCH);
+    let password = porcelain_password::open(&mut s.f);
+    press(&mut s.f, &[KEY_LEFTMETA]);
+    press(&mut s.f, &[KEY_A]);
+    assert_eq!(written(&password), "a");
+    let mut s = scene(SEARCH);
+    let (_, _lock) = lock_screen(&mut s.f);
+    press(&mut s.f, &[KEY_LEFTMETA]);
+    assert!(!s.f.niri().mod_alone.is_waiting());
 }

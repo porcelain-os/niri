@@ -17,7 +17,7 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_positioner::G
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
 use smithay::wayland::compositor::{remove_pre_commit_hook, HookId};
-use smithay::wayland::shell::wlr_layer::{ExclusiveZone, Layer};
+use smithay::wayland::shell::wlr_layer::{ExclusiveZone, KeyboardInteractivity, Layer};
 
 use super::ResolvedLayerRules;
 use crate::animation::{Animation, Clock};
@@ -83,6 +83,21 @@ pub struct MappedLayer {
 
     /// Porcelain: when it opened, if it's of the program that asks for the password.
     password_since: Option<Duration>,
+
+    /// Porcelain: what the password window was doing at its last commit.
+    password_stage: PasswordStage,
+}
+
+/// Porcelain: see [`MappedLayer::update_password_stage`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum PasswordStage {
+    /// Below the overlay layer it's something else.
+    Elsewhere,
+    /// Before it asks for the keyboard the first time, it's about to.
+    Opening,
+    Asking,
+    /// It has its answer and only fades out.
+    Over,
 }
 
 /// Porcelain: menus open fading in and growing out of the corner they hang from; they close
@@ -154,7 +169,7 @@ impl MappedLayer {
 
         let password_since = is_password_surface(surface.wl_surface()).then(get_monotonic_time);
 
-        Self {
+        let mut rv = Self {
             surface,
             pre_commit_hook,
             rules,
@@ -169,14 +184,36 @@ impl MappedLayer {
             reduce_motion: config.porcelain.reduce_motion,
             animations_off: config.animations.off,
             password_since,
-        }
+            password_stage: PasswordStage::Elsewhere,
+        };
+        rv.update_password_stage();
+        rv
+    }
+
+    /// Porcelain: call this after every commit.
+    pub fn update_password_stage(&mut self) {
+        let state = self.surface.cached_state();
+        self.password_stage = if state.layer != Layer::Overlay {
+            PasswordStage::Elsewhere
+        } else if state.keyboard_interactivity != KeyboardInteractivity::None {
+            PasswordStage::Asking
+        } else {
+            match self.password_stage {
+                PasswordStage::Elsewhere | PasswordStage::Opening => PasswordStage::Opening,
+                PasswordStage::Asking | PasswordStage::Over => PasswordStage::Over,
+            }
+        };
+    }
+
+    /// Porcelain: whether this password window has its answer and only fades out.
+    pub fn is_password_over(&self) -> bool {
+        self.password_stage == PasswordStage::Over
     }
 
     /// Porcelain: when this password window opened. `None` for every other surface.
     pub fn password_since(&self) -> Option<Duration> {
-        // Below the overlay layer it's something else.
         self.password_since
-            .filter(|_| self.surface.layer() == Layer::Overlay)
+            .filter(|_| self.password_stage != PasswordStage::Elsewhere)
     }
 
     /// Porcelain: whether to leave it out of a picture of the screen, whatever the rules say.

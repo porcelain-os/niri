@@ -1171,7 +1171,7 @@ impl State {
         }
 
         // Compute the current focus.
-        let focus = if let Some(mapped) = self.niri.password_window() {
+        let focus = if let Some(mapped) = self.niri.asking_password_window() {
             // Porcelain
             KeyboardFocus::LayerShell {
                 surface: mapped.surface().wl_surface().clone(),
@@ -2051,7 +2051,7 @@ impl State {
             return;
         }
         // Porcelain
-        if self.niri.password_window().is_some() {
+        if self.niri.asking_password_window().is_some() {
             return;
         }
 
@@ -6287,6 +6287,11 @@ impl Niri {
     ///
     /// Make sure the pointer location and contents are up to date before calling this.
     pub fn maybe_activate_pointer_constraint(&self) {
+        // Porcelain: the mouse must be able to reach it.
+        if self.asking_password_window().is_some() {
+            return;
+        }
+
         let Some((surface, surface_loc)) = &self.pointer_contents.surface else {
             return;
         };

@@ -358,7 +358,7 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
             let (tx, rx) = async_channel::bounded(1);
             ctx.event_loop.insert_idle(move |state| {
                 // Porcelain: it would take the mouse.
-                if state.niri.password_window().is_some() {
+                if state.niri.asking_password_window().is_some() {
                     let _ = tx.send_blocking(None);
                     return;
                 }

@@ -15,7 +15,8 @@ use niri_config::{Config, FloatOrInt, Xkb};
 use niri_ipc::{InputSettings, Request};
 use smithay::backend::input::{
     Axis, AxisRelativeDirection, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, UnusedEvent,
+    KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    UnusedEvent,
 };
 use smithay::input::keyboard::{xkb, Keycode};
 use wayland_client::protocol::wl_keyboard::{self, WlKeyboard};
@@ -70,6 +71,42 @@ pub fn wheel_event() -> InputEvent<Fake> {
     InputEvent::PointerAxis { event }
 }
 
+/// The mouse, moved by this much.
+pub fn motion_event(x: f64, y: f64) -> InputEvent<Fake> {
+    let event = FakeMotion(x, y);
+    InputEvent::PointerMotion { event }
+}
+
+pub struct FakeMotion(f64, f64);
+
+impl Event<Fake> for FakeMotion {
+    fn time(&self) -> u64 {
+        0
+    }
+
+    fn device(&self) -> ::input::Device {
+        unreachable!()
+    }
+}
+
+impl PointerMotionEvent<Fake> for FakeMotion {
+    fn delta_x(&self) -> f64 {
+        self.0
+    }
+
+    fn delta_y(&self) -> f64 {
+        self.1
+    }
+
+    fn delta_x_unaccel(&self) -> f64 {
+        self.0
+    }
+
+    fn delta_y_unaccel(&self) -> f64 {
+        self.1
+    }
+}
+
 pub struct FakeEvent {
     code: u32,
     pressed: bool,
@@ -81,7 +118,7 @@ impl InputBackend for Fake {
     type KeyboardKeyEvent = FakeEvent;
     type PointerAxisEvent = FakeScroll;
     type PointerButtonEvent = FakeEvent;
-    type PointerMotionEvent = UnusedEvent;
+    type PointerMotionEvent = FakeMotion;
     type PointerMotionAbsoluteEvent = UnusedEvent;
     type GestureSwipeBeginEvent = UnusedEvent;
     type GestureSwipeUpdateEvent = UnusedEvent;

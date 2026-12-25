@@ -480,7 +480,7 @@ impl SessionLockHandler for State {
         self.niri.unlock();
 
         // Porcelain: it may have opened behind the lock screen.
-        if self.niri.password_window().is_some() {
+        if self.niri.asking_password_window().is_some() {
             self.on_password_window_opened();
         }
         self.niri.activate_monitors(&mut self.backend);
@@ -712,7 +712,7 @@ impl VirtualPointerHandler for State {
 
     fn on_virtual_pointer_motion(&mut self, event: VirtualPointerMotionEvent) {
         // Porcelain
-        if self.niri.password_window().is_some() {
+        if self.niri.asking_password_window().is_some() {
             return;
         }
 
@@ -721,7 +721,7 @@ impl VirtualPointerHandler for State {
 
     fn on_virtual_pointer_motion_absolute(&mut self, event: VirtualPointerMotionAbsoluteEvent) {
         // Porcelain
-        if self.niri.password_window().is_some() {
+        if self.niri.asking_password_window().is_some() {
             return;
         }
 
@@ -742,7 +742,7 @@ impl VirtualPointerHandler for State {
 
     fn on_virtual_pointer_axis(&mut self, event: VirtualPointerAxisEvent) {
         // Porcelain
-        if self.niri.password_window().is_some() {
+        if self.niri.asking_password_window().is_some() {
             return;
         }
 

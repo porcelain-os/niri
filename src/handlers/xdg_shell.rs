@@ -275,7 +275,7 @@ impl XdgShellHandler for State {
         };
 
         // Porcelain
-        if let Some(mapped) = self.niri.password_window() {
+        if let Some(mapped) = self.niri.asking_password_window() {
             if mapped.surface().wl_surface() != &root {
                 trace!("ignoring popup grab because the password window is open");
                 let _ = PopupManager::dismiss_popup(&root, &popup);

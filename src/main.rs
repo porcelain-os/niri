@@ -20,6 +20,7 @@ use niri::cli::{Cli, CompletionShell, Sub};
 use niri::dbus;
 use niri::ipc::client::handle_msg;
 use niri::niri::State;
+use niri::porcelain_password::{why_nobody_is_trusted, Identity};
 use niri::utils::spawning::{
     spawn, spawn_sh, store_and_increase_nofile_rlimit, CHILD_DISPLAY, CHILD_ENV,
     REMOVE_ENV_RUST_BACKTRACE, REMOVE_ENV_RUST_LIB_BACKTRACE,
@@ -195,6 +196,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .unwrap();
     // Porcelain: config reloads keep it, as if it came through IPC.
     state.niri.porcelain_override = saved_porcelain;
+    // Porcelain: the image's boot test looks for this line.
+    let listener = &state.niri.password_listener;
+    if let Some(why) = why_nobody_is_trusted(listener, Identity::own().as_ref()) {
+        let listener = listener.display();
+        warn!("the password window won't be protected, {listener} can't be trusted: {why}");
+    }
 
     // Set WAYLAND_DISPLAY for children.
     let socket_name = state.niri.socket_name.as_deref().unwrap();

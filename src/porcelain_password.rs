@@ -12,6 +12,7 @@
 //! turn into ours afterwards, or load itself into ours.
 
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::net::UnixStream;
@@ -31,6 +32,7 @@ use smithay::reexports::wayland_server::{
     Resource as _,
 };
 use smithay::utils::SERIAL_COUNTER;
+use smithay::wayland::pointer_constraints::with_pointer_constraint;
 use smithay::wayland::seat::WaylandFocus as _;
 use smithay::wayland::virtual_keyboard::{
     VirtualKeyboardManagerGlobalData, VirtualKeyboardManagerState, VirtualKeyboardUserData,
@@ -42,6 +44,9 @@ use crate::utils::get_monotonic_time;
 
 /// The program that waits for questions and starts the window.
 pub const LISTENER: &str = "/usr/libexec/porcelain-password";
+
+/// How many numbers the kernel has for keys and buttons (`linux/input-event-codes.h`).
+const KEY_CNT: u32 = 0x300; // not a design value
 
 /// Who a client or niri itself is to the kernel.
 #[derive(Debug, Clone, PartialEq)]
@@ -101,34 +106,67 @@ pub fn is_from_listener(socket: &UnixStream, listener: &Path, own: Option<&Ident
     let Some(own) = own else {
         return false;
     };
-    let Some(group) = group_of_listener(listener) else {
+    let Ok(group) = group_of_listener(listener) else {
         return false;
     };
     let Some(peer) = Identity::of_peer(socket) else {
         return false;
     };
     // Last: it's slower, and only the window gets this far.
-    peer.user == own.user
-        && peer.groups == [group]
-        && !own.groups.contains(&group)
-        && is_empty_group(group)
+    peer.user == own.user && peer.groups == [group] && check_group(group, own).is_ok()
+}
+
+/// Why niri will trust nobody, or `None` if all is well or there is no listener. A mistake in the
+/// system must not switch the protection off without anyone noticing.
+pub fn why_nobody_is_trusted(listener: &Path, own: Option<&Identity>) -> Option<String> {
+    if matches!(fs::symlink_metadata(listener), Err(err) if err.kind() == ErrorKind::NotFound) {
+        return None;
+    }
+    let Some(own) = own else {
+        return Some(String::from("niri can't find out its own groups"));
+    };
+    let group = group_of_listener(listener);
+    group.and_then(|group| check_group(group, own)).err()
 }
 
 /// The group that the listener's file gives, if only root can have made it so.
-fn group_of_listener(listener: &Path) -> Option<u32> {
-    let file = fs::symlink_metadata(listener).ok()?;
-    let mode = file.mode();
+fn group_of_listener(listener: &Path) -> Result<u32, String> {
+    let file = fs::symlink_metadata(listener).map_err(|err| format!("can't look at it: {err}"))?;
+    let mode = file.mode() & 0o7777;
+    if !file.is_file() {
+        return Err(String::from("it isn't a file"));
+    }
+    if file.uid() != 0 {
+        return Err(format!("its owner is {}, not root", file.uid()));
+    }
+    if mode & 0o022 != 0 {
+        return Err(format!("its mode is {mode:o}, so others can change it"));
+    }
     // Without the right to run it, the setgid bit means something else.
-    let is_setgid = mode & 0o2010 == 0o2010;
-    let others_can_write = mode & 0o022 != 0;
-    let is_good =
-        file.is_file() && file.uid() == 0 && file.gid() != 0 && is_setgid && !others_can_write;
-    is_good.then(|| file.gid())
+    if mode & 0o2010 != 0o2010 {
+        return Err(format!("its mode is {mode:o}, so it isn't setgid"));
+    }
+    if file.gid() == 0 {
+        return Err(String::from("its group is root's"));
+    }
+    Ok(file.gid())
 }
 
-/// Whether nobody is a member of the group. One without a name has no members: on an updated
-/// computer, the system gives it its name only later. If that can't be found out, it's a no.
-fn is_empty_group(group: u32) -> bool {
+/// Whether nobody but the listener has the group.
+fn check_group(group: u32, own: &Identity) -> Result<(), String> {
+    if own.groups.contains(&group) {
+        return Err(format!("niri itself has its group, {group}"));
+    }
+    match has_members(group) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!("its group, {group}, has members")),
+        Err(err) => Err(format!("can't look up its group, {group}: {err}")),
+    }
+}
+
+/// Whether anyone is a member of the group. One without a name has no members: on an updated
+/// computer, the system gives it its name only later.
+fn has_members(group: u32) -> io::Result<bool> {
     let mut buffer = vec![0; 1024];
     loop {
         // SAFETY: all of it is numbers and pointers.
@@ -150,10 +188,13 @@ fn is_empty_group(group: u32) -> bool {
         }
         if found.is_null() {
             // What it says when there is no such group.
-            return matches!(res, 0 | libc::ENOENT | libc::ESRCH);
+            return match res {
+                0 | libc::ENOENT | libc::ESRCH => Ok(false),
+                _ => Err(io::Error::from_raw_os_error(res)),
+            };
         }
         // SAFETY: when it's found, the members are a list that ends with a null pointer.
-        return unsafe { (*entry.gr_mem).is_null() };
+        return Ok(unsafe { !(*entry.gr_mem).is_null() });
     }
 }
 
@@ -192,8 +233,8 @@ pub fn is_in_the_way(action: &Action) -> bool {
 }
 
 impl Niri {
-    /// The password window, if it's open and the screen isn't locked. If there are several, the
-    /// oldest.
+    /// The password window, if it's on the screen and the screen isn't locked. If there are
+    /// several, the oldest that isn't over.
     pub fn password_window(&self) -> Option<&MappedLayer> {
         if self.is_locked() {
             return None;
@@ -201,7 +242,14 @@ impl Niri {
         self.mapped_layer_surfaces
             .values()
             .filter(|mapped| mapped.password_since().is_some())
-            .min_by_key(|mapped| mapped.password_since())
+            .min_by_key(|mapped| (mapped.is_password_over(), mapped.password_since()))
+    }
+
+    /// The password window, if it needs the keyboard and the mouse for itself. Once it has its
+    /// answer, it fades out, still on top, but people type on.
+    pub fn asking_password_window(&self) -> Option<&MappedLayer> {
+        self.password_window()
+            .filter(|mapped| !mapped.is_password_over())
     }
 
     /// Whether the cursor, and what is being dragged, may cover the password window. Another
@@ -223,15 +271,19 @@ impl Niri {
     /// Whether a button event of a virtual mouse counts. The password window only takes real
     /// clicks. A button that was down before still comes up; it would be stuck otherwise.
     pub fn takes_virtual_button(&mut self, button: u32, pressed: bool) -> bool {
-        let down = &mut self.virtual_buttons_down;
+        let index = self.virtual_buttons_down.iter().position(|b| *b == button);
         if !pressed {
-            let index = down.iter().position(|other| *other == button);
-            return index.map(|index| down.remove(index)).is_some();
+            return index
+                .map(|index| self.virtual_buttons_down.remove(index))
+                .is_some();
         }
-        if self.password_window().is_some() {
+        // A program can make up any number, and must not make this list grow for good.
+        if self.asking_password_window().is_some() || button >= KEY_CNT {
             return false;
         }
-        self.virtual_buttons_down.push(button);
+        if index.is_none() {
+            self.virtual_buttons_down.push(button);
+        }
         true
     }
 }
@@ -256,6 +308,14 @@ impl State {
             grab.grab.ungrab(PopupUngrabStrategy::All);
         }
         let pointer = self.niri.seat.get_pointer().unwrap();
+        // A game may have caught the mouse. It can again afterwards.
+        if let Some(surface) = pointer.current_focus() {
+            with_pointer_constraint(&surface, &pointer, |constraint| {
+                if let Some(constraint) = constraint.filter(|c| c.is_active()) {
+                    constraint.deactivate();
+                }
+            });
+        }
         pointer.unset_grab(
             self,
             SERIAL_COUNTER.next_serial(),
@@ -293,7 +353,7 @@ impl Dispatch<ZwpVirtualKeyboardV1, VirtualKeyboardUserData<State>> for State {
         use zwp_virtual_keyboard_v1::Request;
 
         if matches!(request, Request::Key { .. } | Request::Modifiers { .. })
-            && state.niri.password_window().is_some()
+            && state.niri.asking_password_window().is_some()
         {
             return;
         }

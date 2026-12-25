@@ -406,7 +406,7 @@ impl State {
 
         // Porcelain: only the password window gets its keys. An input method can ask for all keys
         // at any time.
-        let is_password_open = self.niri.password_window().is_some();
+        let is_password_open = self.niri.asking_password_window().is_some();
         if is_password_open {
             self.niri.seat.get_keyboard().unwrap().unset_grab(self);
         }
@@ -654,7 +654,7 @@ impl State {
 
     pub fn handle_bind(&mut self, bind: Bind) {
         // Porcelain
-        if self.niri.password_window().is_some() && !is_allowed_bind(&bind.action) {
+        if self.niri.asking_password_window().is_some() && !is_allowed_bind(&bind.action) {
             return;
         }
 
@@ -696,7 +696,7 @@ impl State {
         }
 
         // Porcelain
-        let is_password_open = self.niri.password_window().is_some();
+        let is_password_open = self.niri.asking_password_window().is_some();
         if is_password_open && is_in_the_way(&action) {
             return;
         }
