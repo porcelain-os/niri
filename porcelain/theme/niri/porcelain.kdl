@@ -117,3 +117,15 @@ layer-rule {
         }
     }
 }
+
+// The window that asks for the password: a popup of the menus' glass, with radius.dialog corners.
+layer-rule {
+    match namespace="^porcelain-password$"
+
+    popups {
+        geometry-corner-radius 22
+        background-effect {
+            blur true
+        }
+    }
+}
