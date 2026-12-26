@@ -27,6 +27,9 @@ upstream.
   (dark), and darkens the icon. No shapes behind it. A held control's glow
   dims. Maximized windows keep their corners (deck); only fullscreen squares
   them. Dragging by the bar keeps the grab point under the pointer.
+  A window that belongs to another one (a dialog, or the window that saves a
+  file) only has the x, and a double click on its bar doesn't maximize it:
+  its app waits for it, so it must not get lost.
 - Windows with this title bar resize from any edge or corner: an invisible
   band reaches 6px outside the edges (2px inside), and the corners take the
   16px radius. Apps that draw their own frame resize themselves. On the band

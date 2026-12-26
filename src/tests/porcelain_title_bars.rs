@@ -123,6 +123,60 @@ fn title_bar_hits() {
 }
 
 #[test]
+fn a_window_that_belongs_to_another_only_has_an_x() {
+    let (mut f, id, parent) = open_window(Some(Mode::ServerSide));
+    let parent = f.client(id).window(&parent).xdg_toplevel.clone();
+
+    // A dialog, 400 × 300. It opens centered over its parent: x 760..1160, y 372..708.
+    let window = f.client(id).create_window();
+    let dialog = window.surface.clone();
+    window.set_parent(Some(&parent));
+    f.client(id)
+        .state
+        .request_decoration(&dialog, Mode::ServerSide);
+    f.client(id).window(&dialog).commit();
+    f.roundtrip(id);
+    let window = f.client(id).window(&dialog);
+    window.attach_new_buffer();
+    window.set_size(400, 300);
+    window.ack_last_and_commit();
+    f.double_roundtrip(id);
+    f.niri_complete_animations();
+
+    let y = 390.;
+    let button = |b| Some(TitleBarHit::Button(b));
+    let close = 1160. - 18.;
+    assert_eq!(
+        title_bar_hit(&mut f, close, y),
+        button(TitleBarButton::Close)
+    );
+    // Where the others would be, it moves.
+    for x in [close - 28., close - 56.] {
+        assert_eq!(title_bar_hit(&mut f, x, y), Some(TitleBarHit::Drag));
+    }
+
+    // Two clicks don't maximize it.
+    let _ = f.client(id).window(&dialog).recent_configures();
+    move_pointer(&mut f, 960., y);
+    for _ in 0..2 {
+        left_button(&mut f, true);
+        left_button(&mut f, false);
+    }
+    f.double_roundtrip(id);
+    let configures = f.client(id).window(&dialog).format_recent_configures();
+    assert!(!configures.contains("Maximized"), "{configures}");
+
+    // On its own again, it has all of them.
+    f.client(id).window(&dialog).set_parent(None);
+    f.client(id).window(&dialog).commit();
+    f.double_roundtrip(id);
+    assert_eq!(
+        title_bar_hit(&mut f, close - 56., y),
+        button(TitleBarButton::Minimize)
+    );
+}
+
+#[test]
 fn maximized_window_keeps_its_title_bar() {
     let (mut f, id, surface) = open_window(Some(Mode::ServerSide));
     let _ = f.client(id).window(&surface).recent_configures();
