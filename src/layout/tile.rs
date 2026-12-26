@@ -754,6 +754,7 @@ impl<W: LayoutElement> Tile<W> {
                 radius,
                 self.scale,
                 self.window.title_bar_controls(),
+                self.window.has_parent(),
                 self.window.glass().is_some(),
             );
         }
@@ -1487,7 +1488,11 @@ impl<W: LayoutElement> Tile<W> {
         let point = point - self.bob_offset();
         let window_loc = self.window_loc();
         let bar_loc = Point::from((window_loc.x, window_loc.y - height));
-        title_bar::hit(self.animated_window_size().w, point - bar_loc)
+        title_bar::hit(
+            self.animated_window_size().w,
+            self.window.has_parent(),
+            point - bar_loc,
+        )
     }
 
     pub fn bob_offset(&self) -> Point<f64, Logical> {

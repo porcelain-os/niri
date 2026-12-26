@@ -350,6 +350,11 @@ pub trait LayoutElement {
 
     fn is_child_of(&self, parent: &Self) -> bool;
 
+    /// Porcelain: whether the window belongs to another one, like a dialog.
+    fn has_parent(&self) -> bool {
+        false
+    }
+
     fn rules(&self) -> &ResolvedWindowRules;
 
     /// Runs periodic clean-up tasks.

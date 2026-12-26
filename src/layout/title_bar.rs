@@ -85,6 +85,15 @@ pub const BUTTONS: [TitleBarButton; 3] = [
     TitleBarButton::Close,
 ];
 
+/// The controls of a window, with their places in [`BUTTONS`].
+///
+/// One that belongs to another window, like a dialog, only closes: minimized or behind something,
+/// it would leave its app waiting for a window that nobody sees.
+fn buttons(only_closes: bool) -> impl Iterator<Item = (usize, TitleBarButton)> {
+    let buttons = BUTTONS.into_iter().enumerate();
+    buttons.filter(move |(_, button)| !only_closes || *button == TitleBarButton::Close)
+}
+
 /// A window control on the right side of the title bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleBarButton {
@@ -116,7 +125,7 @@ impl ControlsState {
 /// What a point on the title bar does when clicked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TitleBarHit {
-    /// Drag to move, double-click to maximize.
+    /// Drag to move, double-click to maximize (not a window that belongs to another).
     Drag,
     /// A window control.
     Button(TitleBarButton),
@@ -174,14 +183,14 @@ fn palette(config: niri_config::Porcelain) -> &'static Palette {
 /// Returns what a point within the title bar hits.
 ///
 /// `pos` is relative to the top left corner of the bar, which is `width` wide.
-pub fn hit(width: f64, pos: Point<f64, Logical>) -> Option<TitleBarHit> {
+pub fn hit(width: f64, only_closes: bool, pos: Point<f64, Logical>) -> Option<TitleBarHit> {
     if pos.x < 0. || width <= pos.x || pos.y < 0. || HEIGHT <= pos.y {
         return None;
     }
 
-    for (idx, button) in BUTTONS.iter().enumerate() {
+    for (idx, button) in buttons(only_closes) {
         if button_rect(width, idx).contains(pos) {
-            return Some(TitleBarHit::Button(*button));
+            return Some(TitleBarHit::Button(button));
         }
     }
 
@@ -196,8 +205,9 @@ fn button_rect(width: f64, idx: usize) -> Rectangle<f64, Logical> {
 }
 
 /// Width the centered title may use without running into the controls.
-fn max_title_width(width: f64) -> f64 {
-    let controls = RIGHT_PADDING + BUTTONS.len() as f64 * BUTTON_WIDTH + TITLE_GAP;
+fn max_title_width(width: f64, only_closes: bool) -> f64 {
+    let count = buttons(only_closes).count() as f64;
+    let controls = RIGHT_PADDING + count * BUTTON_WIDTH + TITLE_GAP;
     f64::max(0., width - controls * 2.)
 }
 
@@ -238,6 +248,8 @@ pub struct TitleBar {
     config: niri_config::Porcelain,
     width: f64,
     is_active: bool,
+    /// Whether the x is its only control.
+    only_closes: bool,
 }
 
 /// Strength of the hover glow.
@@ -282,6 +294,7 @@ impl TitleBar {
             config: niri_config::Porcelain::default(),
             width: 0.,
             is_active: false,
+            only_closes: false,
         }
     }
 
@@ -342,9 +355,11 @@ impl TitleBar {
         radius: CornerRadius,
         scale: f64,
         controls: ControlsState,
+        only_closes: bool,
         glass_window: bool,
     ) {
         self.width = width;
+        self.only_closes = only_closes;
         self.is_active = is_active;
 
         // Focus: the title crossfades between its focused and unfocused colors.
@@ -431,14 +446,14 @@ impl TitleBar {
             .then(|| icons_hover.get(renderer, scale, palette.text, Some(palette.glow)))
             .flatten()
             .cloned();
-        for (idx, button) in BUTTONS.iter().enumerate() {
+        for (idx, button) in buttons(self.only_closes) {
             let rect = button_rect(self.width, idx);
             let center = rect.loc + rect.size.to_point().downscale(2.);
             let at = |size: Size<f64, Logical>| {
                 round_point(location + center - size.to_point().downscale(2.), scale)
             };
 
-            let hovered = self.hover_button == Some(*button) && hover_alpha > 0.;
+            let hovered = self.hover_button == Some(button) && hover_alpha > 0.;
             let alpha = if hovered { hover_alpha as f32 } else { 0. };
 
             if let (Some(hover), true) = (&hover, hovered) {
@@ -471,7 +486,7 @@ impl TitleBar {
         // Centered title.
         if let Some(title) = title {
             // Focused over unfocused: the focused color fades in on top.
-            let max_width = max_title_width(self.width);
+            let max_width = max_title_width(self.width, self.only_closes);
             let active = self.active_alpha.value() as f32;
             let mut layers = Vec::new();
             if active > 0. {
@@ -926,7 +941,7 @@ mod tests {
     const WIDTH: f64 = 800.;
 
     fn hit_at(x: f64, y: f64) -> Option<TitleBarHit> {
-        hit(WIDTH, Point::from((x, y)))
+        hit(WIDTH, false, Point::from((x, y)))
     }
 
     #[test]
@@ -962,8 +977,10 @@ mod tests {
     #[test]
     fn title_never_runs_into_the_controls() {
         // 4 + 3 × 28 + 12 = 100 on each side, since the title stays centered.
-        assert_eq!(max_title_width(800.), 800. - 200.);
-        assert_eq!(max_title_width(200.), 0.);
+        assert_eq!(max_title_width(800., false), 800. - 200.);
+        assert_eq!(max_title_width(200., false), 0.);
+        // Two controls less on each side, as the title stays centered.
+        assert_eq!(max_title_width(800., true), 800. - 200. + 4. * BUTTON_WIDTH);
     }
 
     /// Bounding box (x, y, width, height) of an image's visible pixels.

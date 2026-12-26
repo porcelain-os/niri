@@ -21,6 +21,7 @@ use super::move_grab::MoveGrab;
 use super::resize_grab::ResizeGrab;
 use super::{PointerOrTouchStartData, DOUBLE_CLICK_TIME};
 use crate::layout::title_bar::{ControlsState, TitleBarButton, TitleBarHit};
+use crate::layout::LayoutElement as _;
 use crate::niri::State;
 use crate::utils::get_monotonic_time;
 
@@ -52,7 +53,7 @@ impl State {
 
         match hit {
             TitleBarHit::Drag => {
-                if self.is_title_bar_double_click(window) {
+                if self.is_title_bar_double_click(window) && !self.belongs_to_another(window) {
                     self.niri.layout.toggle_maximized(window);
                     // The window was handled; its release is ours too.
                     self.niri.suppressed_buttons.insert(button_code);
@@ -79,6 +80,12 @@ impl State {
         }
 
         true
+    }
+
+    /// Whether `window` only has an x. Then it isn't maximized in another way either.
+    fn belongs_to_another(&self, window: &Window) -> bool {
+        let mut windows = self.niri.layout.windows();
+        windows.any(|(_, mapped)| mapped.window == *window && mapped.has_parent())
     }
 
     /// Records a click on `window`'s title bar and returns whether it completes a double-click.
