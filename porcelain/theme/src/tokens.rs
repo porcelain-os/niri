@@ -155,6 +155,34 @@ pub struct Palette {
     pub menu_rim_middle: crate::Color,
     /// ...and on menus and dialogs, which have it in dark mode too.
     pub menu_rim_end: crate::Color,
+    /// An app's tile in the dock and in search: clear glass, lighter than the dock in light mode and darker than
+    /// the dock in dark mode. From the top left to the bottom right. With Reduce transparency the same tint lies over
+    /// color.solid.
+    pub app_tile_start: crate::Color,
+    /// An app's tile in the dock and in search: clear glass, lighter than the dock in light mode and darker than
+    /// the dock in dark mode. From the top left to the bottom right. With Reduce transparency the same tint lies over
+    /// color.solid.
+    pub app_tile_end: crate::Color,
+    /// The line around it, and the light on its edge: at the top left, near the middle (glass.rim-middle), at the
+    /// bottom right.
+    pub app_tile_edge: crate::Color,
+    /// The line around it, and the light on its edge: at the top left, near the middle (glass.rim-middle), at the
+    /// bottom right.
+    pub app_tile_rim_start: crate::Color,
+    /// The line around it, and the light on its edge: at the top left, near the middle (glass.rim-middle), at the
+    /// bottom right.
+    pub app_tile_rim_middle: crate::Color,
+    /// The line around it, and the light on its edge: at the top left, near the middle (glass.rim-middle), at the
+    /// bottom right.
+    pub app_tile_rim_end: crate::Color,
+    /// The opposite tile, for an icon that can't be seen on the usual one: dark glass under a pale icon in light mode,
+    /// pale glass under a black one in dark mode. The light on its edge is the main button's (color.main-rim-*).
+    pub app_tile_opposite_start: crate::Color,
+    /// The opposite tile, for an icon that can't be seen on the usual one: dark glass under a pale icon in light mode,
+    /// pale glass under a black one in dark mode. The light on its edge is the main button's (color.main-rim-*).
+    pub app_tile_opposite_end: crate::Color,
+    /// The soft glow around a hovered tile.
+    pub app_tile_glow: crate::Color,
     /// A filter that is on (a chip), and the round button that opens into more.
     pub chip: crate::Color,
     /// A filter that is on (a chip), and the round button that opens into more.
@@ -263,6 +291,15 @@ pub const LIGHT: Palette = Palette {
     menu_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
     menu_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
     menu_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
+    app_tile_start: crate::Color::hex(0xFFFFFF).with_alpha(0.68),
+    app_tile_end: crate::Color::hex(0xFFFFFF).with_alpha(0.5),
+    app_tile_edge: crate::Color::hex(0x203848).with_alpha(0.15),
+    app_tile_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.95),
+    app_tile_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    app_tile_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.1),
+    app_tile_opposite_start: crate::Color::hex(0x366274).with_alpha(0.78),
+    app_tile_opposite_end: crate::Color::hex(0x30525F).with_alpha(0.88),
+    app_tile_glow: crate::Color::hex(0x38606F).with_alpha(0.42),
     chip: crate::Color::hex(0x4E8296).with_alpha(0.27),
     bud: crate::Color::hex(0x4E8296).with_alpha(0.27),
     segment_start: crate::Color::hex(0xFFFFFF).with_alpha(0.36),
@@ -347,6 +384,15 @@ pub const DARK: Palette = Palette {
     menu_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
     menu_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
     menu_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.04),
+    app_tile_start: crate::Color::hex(0x000000).with_alpha(0.22),
+    app_tile_end: crate::Color::hex(0x000000).with_alpha(0.22),
+    app_tile_edge: crate::Color::hex(0xFFFFFF).with_alpha(0.0),
+    app_tile_rim_start: crate::Color::hex(0xFFFFFF).with_alpha(0.3),
+    app_tile_rim_middle: crate::Color::hex(0xFFFFFF).with_alpha(0.05),
+    app_tile_rim_end: crate::Color::hex(0xFFFFFF).with_alpha(0.12),
+    app_tile_opposite_start: crate::Color::hex(0xFFFFFF).with_alpha(0.82),
+    app_tile_opposite_end: crate::Color::hex(0xE2EAF0).with_alpha(0.74),
+    app_tile_glow: crate::Color::hex(0xFFFFFF).with_alpha(0.27),
     chip: crate::Color::hex(0xFFFFFF).with_alpha(0.17),
     bud: crate::Color::hex(0xFFFFFF).with_alpha(0.26),
     segment_start: crate::Color::hex(0xFFFFFF).with_alpha(0.17),
@@ -431,6 +477,15 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         menu_rim_start: a.menu_rim_start.mix(b.menu_rim_start, t),
         menu_rim_middle: a.menu_rim_middle.mix(b.menu_rim_middle, t),
         menu_rim_end: a.menu_rim_end.mix(b.menu_rim_end, t),
+        app_tile_start: a.app_tile_start.mix(b.app_tile_start, t),
+        app_tile_end: a.app_tile_end.mix(b.app_tile_end, t),
+        app_tile_edge: a.app_tile_edge.mix(b.app_tile_edge, t),
+        app_tile_rim_start: a.app_tile_rim_start.mix(b.app_tile_rim_start, t),
+        app_tile_rim_middle: a.app_tile_rim_middle.mix(b.app_tile_rim_middle, t),
+        app_tile_rim_end: a.app_tile_rim_end.mix(b.app_tile_rim_end, t),
+        app_tile_opposite_start: a.app_tile_opposite_start.mix(b.app_tile_opposite_start, t),
+        app_tile_opposite_end: a.app_tile_opposite_end.mix(b.app_tile_opposite_end, t),
+        app_tile_glow: a.app_tile_glow.mix(b.app_tile_glow, t),
         chip: a.chip.mix(b.chip, t),
         bud: a.bud.mix(b.bud, t),
         segment_start: a.segment_start.mix(b.segment_start, t),
@@ -956,7 +1011,7 @@ pub mod control_center {
 
 pub mod dock {
     //! The compact dock: centered, as wide as what it holds. The logo, the search field, a thin line,
-    //! then floating app icons (no boxes) with a running dot.
+    //! then the apps on small tiles of glass (`app-tile`) with a running dot.
 
     /// Height of the dock, and its distance from the screen's bottom edge.
     pub const HEIGHT: f64 = 60.0;
@@ -964,8 +1019,8 @@ pub mod dock {
     pub const MARGIN: f64 = 12.0;
     /// Left and right of the logo and the last icon.
     pub const PADDING: f64 = 6.0;
-    /// Each icon's square (its click area).
-    pub const TILE: f64 = 48.0;
+    /// The room each app takes (its click area). The glass tile in it is smaller: `app-tile.size`.
+    pub const TILE: f64 = 52.0;
     /// Tiles grow in and narrow away as apps open and close.
     pub const TILE_GROW_MS: u32 = 220;
     /// The search field, and its width while you type in it.
@@ -1002,9 +1057,9 @@ pub mod dock {
     /// Feather icons in the tiles, apps' own colored icons, the logo.
     pub const LOGO: f64 = 28.0;
     /// The running dot under an icon, and its distance from the dock's bottom edge.
-    pub const RUNNING_DOT: f64 = 4.0;
+    pub const RUNNING_DOT: f64 = 3.0;
     /// The running dot under an icon, and its distance from the dock's bottom edge.
-    pub const RUNNING_DOT_BOTTOM: f64 = 3.0;
+    pub const RUNNING_DOT_BOTTOM: f64 = 2.0;
     /// The name label over a hovered icon: height, side padding, space above the dock, and how long
     /// the mouse rests before it shows.
     pub const LABEL_HEIGHT: f64 = 24.0;
@@ -1017,6 +1072,50 @@ pub mod dock {
     /// The name label over a hovered icon: height, side padding, space above the dock, and how long
     /// the mouse rests before it shows.
     pub const LABEL_DELAY_MS: u32 = 400;
+}
+
+pub mod app_tile {
+    //! An app's icon: a small tile of clear glass with a symbol on it. The same for every app, in the dock and in search.
+
+    /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
+    /// Lucide's original), and another app's own icon.
+    pub const SIZE: f64 = 44.0;
+    /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
+    /// Lucide's original), and another app's own icon.
+    pub const RADIUS: f64 = 12.0;
+    /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
+    /// Lucide's original), and another app's own icon.
+    pub const SYMBOL: f64 = 22.0;
+    /// In the dock, and for the best match in search: the tile, its corners, the symbol of our own apps (Feather's or
+    /// Lucide's original), and another app's own icon.
+    pub const OTHER_ICON: f64 = 32.0;
+    /// The same in a row of search results.
+    pub const SMALL_SIZE: f64 = 24.0;
+    /// The same in a row of search results.
+    pub const SMALL_RADIUS: f64 = 7.0;
+    /// The same in a row of search results.
+    pub const SMALL_SYMBOL: f64 = 14.0;
+    /// The same in a row of search results.
+    pub const SMALL_OTHER_ICON: f64 = 16.0;
+    /// An icon that covers this much of its square, without the empty edge around it, becomes the tile itself: it is as
+    /// big as the tile, and its corners are cut. A round icon covers less than 80%.
+    pub const FILLS_FROM: f64 = 0.9;
+    /// When another app's icon gets the opposite tile: it has less color than this (0% is grey, 100% is the strongest
+    /// color), and it is brighter than the second in light mode or darker than the third in dark mode. Past those two it
+    /// shows better on the opposite tile. The first is high enough for navy and cream, which vanish too.
+    pub const COLORLESS: f64 = 0.25;
+    /// When another app's icon gets the opposite tile: it has less color than this (0% is grey, 100% is the strongest
+    /// color), and it is brighter than the second in light mode or darker than the third in dark mode. Past those two it
+    /// shows better on the opposite tile. The first is high enough for navy and cream, which vanish too.
+    pub const PALE_FROM: f64 = 0.4;
+    /// When another app's icon gets the opposite tile: it has less color than this (0% is grey, 100% is the strongest
+    /// color), and it is brighter than the second in light mode or darker than the third in dark mode. Past those two it
+    /// shows better on the opposite tile. The first is high enough for navy and cream, which vanish too.
+    pub const DARK_TO: f64 = 0.17;
+    /// The glow around a hovered tile: how far it spreads, and how much wider than the tile it starts.
+    pub const GLOW_RADIUS: f64 = 9.0;
+    /// The glow around a hovered tile: how far it spreads, and how much wider than the tile it starts.
+    pub const GLOW_SPREAD: f64 = 1.5;
 }
 
 pub mod search {
@@ -1329,6 +1428,8 @@ pub mod line {
 pub mod list {
     /// Rows in lists and menus.
     pub const ROW_HEIGHT: f64 = 33.0;
+    /// A row in a list of files when "Compact" is on.
+    pub const ROW_COMPACT: f64 = 27.0;
     /// Between a name and the words under it.
     pub const UNDER_GAP: f64 = 3.0;
     /// A count at the end of a row.
@@ -1470,18 +1571,51 @@ pub mod split {
 pub mod file {
     //! Files in a window.
 
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const WIDTH: f64 = 96.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
-    pub const HEIGHT: f64 = 90.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
+    pub const HEIGHT: f64 = 102.0;
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
+    pub const NAME_HEIGHT: f64 = 32.0;
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const PICTURE: f64 = 36.0;
-    /// A file in a grid, its picture, a photo in a row of photos.
+    /// A file in a grid, its picture, a photo in a row of photos. There is room for a name of two lines, also
+    /// when it only needs one, so all rows line up.
     pub const PHOTO: f64 = 66.0;
+    /// "Icon size" changes the picture in the grid, from the first to the second in steps of `space.small`. The
+    /// usual is `picture`.
+    pub const ICON_SMALLEST: f64 = 24.0;
+    /// "Icon size" changes the picture in the grid, from the first to the second in steps of `space.small`. The
+    /// usual is `picture`.
+    pub const ICON_LARGEST: f64 = 96.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_WIDTH: f64 = 54.0;
     /// The small picture of a photo in the grid.
     pub const THUMB_HEIGHT: f64 = 42.0;
+    /// Folders next to each other: how wide a new column is. Its line can be dragged as far as `split` says.
+    pub const COLUMN_WIDTH: f64 = 192.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const DATE_WIDTH: f64 = 126.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const SIZE_WIDTH: f64 = 66.0;
+    /// In a list, what stands after the name: the day it changed, its size, what kind of file it is.
+    pub const KIND_WIDTH: f64 = 96.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_WIDTH: f64 = 240.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_ICON: f64 = 72.0;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_PICTURE: f64 = 0.72;
+    /// What is known about the chosen one, on the right: how wide the panel is, how big the icon of something
+    /// without a picture, and a picture's height: this much of its width, and never more than the second.
+    pub const PREVIEW_PICTURE_TALLEST: f64 = 234.0;
     /// A bar of buttons above the files.
     pub const TOOLBAR_HEIGHT: f64 = 42.0;
     /// The drop area.
