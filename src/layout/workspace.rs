@@ -1,4 +1,5 @@
 use std::cmp::max;
+use std::iter::zip;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use super::scrolling::{
     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
 };
 use super::shadow::Shadow;
+use super::spread::{spread, Place};
 use super::tile::{OngoingMove, Tile, TileRenderSnapshot};
 use super::{
     ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
@@ -375,13 +377,16 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.are_transitions_ongoing() || self.floating.are_transitions_ongoing()
     }
 
-    pub fn update_render_elements(&mut self, is_active: bool) {
+    pub fn update_render_elements(&mut self, is_active: bool, spread: f64) {
         self.scrolling
             .update_render_elements(is_active && !self.floating_is_active.get());
 
         let view_rect = Rectangle::from_size(self.view_size);
-        self.floating
-            .update_render_elements(is_active && self.floating_is_active.get(), view_rect);
+        self.floating.update_render_elements(
+            is_active && self.floating_is_active.get(),
+            view_rect,
+            spread,
+        );
 
         self.shadow.update_render_elements(
             self.view_size,
@@ -1759,6 +1764,36 @@ impl<W: LayoutElement> Workspace<W> {
         } else {
             self.scrolling.popup_target_rect(window)
         }
+    }
+
+    /// Porcelain: whether there is a window that isn't minimized.
+    pub fn has_visible_windows(&self) -> bool {
+        self.tiles_with_render_positions()
+            .any(|(_, _, visible)| visible)
+    }
+
+    /// Porcelain: the windows from front to back, and where each is in the overview.
+    pub fn spread_tiles(
+        &self,
+        progress: f64,
+    ) -> impl Iterator<Item = (&Tile<W>, Point<f64, Logical>, Place)> {
+        let tiles = self
+            .tiles_with_render_positions()
+            .filter(|(_, _, visible)| *visible);
+        let tiles: Vec<_> = tiles.map(|(tile, pos, _)| (tile, pos)).collect();
+        let windows = tiles
+            .iter()
+            .map(|(tile, pos)| Rectangle::new(*pos, tile.tile_size()));
+        let places = spread(&windows.collect::<Vec<_>>(), self.working_area, progress);
+        zip(tiles, places).map(|((tile, pos), place)| (tile, pos, place))
+    }
+
+    /// Porcelain: the window under a point in the overview.
+    pub fn spread_window_under(&self, pos: Point<f64, Logical>, progress: f64) -> Option<&W> {
+        self.spread_tiles(progress)
+            .find_map(|(tile, tile_pos, place)| {
+                HitType::hit_tile(tile, tile_pos, place.undo(pos)).map(|(window, _)| window)
+            })
     }
 
     pub fn render_scrolling<R: NiriRenderer>(

@@ -106,6 +106,14 @@ upstream.
   `cargo test porcelain_input -- --ignored`.
 - Shortcuts with a letter work when no layout has Latin letters (only Greek or
   Russian, for example): the US letter in the same place counts.
+- The overview spreads the windows of the desktop out side by side
+  (`src/layout/spread.rs`), like Mission Control, instead of making the desktops
+  small: each window keeps its shape, none covers another and none grows. The
+  wallpaper and the panels stay. Three fingers up open it and down close it,
+  following the fingers; sideways goes to the next desktop.
+- Alt+Tab shows every window as a small picture on one glass panel in the middle
+  (`src/ui/mru/panel.rs`), with its title and its app's tile, which the shell
+  draws.
 - People see the Super key as "Engine key" (the shortcut overview, also when a
   screen reader reads it). The name is in one place, `SUPER_KEY_NAME` in
   `src/porcelain.rs`. Configs, binds and IPC keep saying `Super`.

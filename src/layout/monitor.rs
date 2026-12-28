@@ -10,6 +10,7 @@ use smithay::backend::renderer::element::utils::{
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
+use super::floating::FloatingSpaceRenderElement;
 use super::insert_hint_element::{InsertHintElement, InsertHintRenderElement};
 use super::scrolling::{Column, ColumnWidth};
 use super::tile::Tile;
@@ -269,13 +270,6 @@ impl OverviewProgress {
     pub fn value(&self) -> f64 {
         match self {
             OverviewProgress::Animation(anim) => anim.value(),
-            OverviewProgress::Value(v) => *v,
-        }
-    }
-
-    pub fn clamped_value(&self) -> f64 {
-        match self {
-            OverviewProgress::Animation(anim) => anim.clamped_value(),
             OverviewProgress::Value(v) => *v,
         }
     }
@@ -1116,8 +1110,10 @@ impl<W: LayoutElement> Monitor<W> {
             .as_ref()
             .and_then(|hint| hint.workspace.existing_id());
 
+        let progress = self.overview_progress.as_ref();
+        let spread = progress.map_or(0., |p| p.value().clamp(0., 1.));
         for (ws, geo) in self.workspaces_with_render_geo_mut(true) {
-            ws.update_render_elements(is_active);
+            ws.update_render_elements(is_active, spread);
 
             if Some(ws.id()) == insert_hint_ws_id {
                 insert_hint_ws_geo = Some(geo);
@@ -1590,13 +1586,12 @@ impl<W: LayoutElement> Monitor<W> {
     pub fn window_under(&self, pos_within_output: Point<f64, Logical>) -> Option<(&W, HitType)> {
         let (ws, geo) = self.workspace_under(pos_within_output)?;
 
-        if self.overview_progress.is_some() {
-            let zoom = self.overview_zoom();
-            let pos_within_workspace = (pos_within_output - geo.loc).downscale(zoom);
-            let (win, hit) = ws.window_under(pos_within_workspace)?;
+        if let Some(progress) = &self.overview_progress {
             // During the overview animation, we cannot do input hits because we cannot really
             // represent scaled windows properly.
-            Some((win, hit.to_activate()))
+            let win = ws.spread_window_under(pos_within_output - geo.loc, progress.value())?;
+            let is_tab_indicator = false;
+            Some((win, HitType::Activate { is_tab_indicator }))
         } else {
             let (win, hit) = ws.window_under(pos_within_output - geo.loc)?;
             Some((win, hit.offset_win_pos(geo.loc)))
@@ -1790,6 +1785,37 @@ impl<W: LayoutElement> Monitor<W> {
                 }};
             }
 
+            // Porcelain: in the overview, each window has its own size and place.
+            if let Some(progress) = &self.overview_progress {
+                for (tile, tile_pos, place) in ws.spread_tiles(progress.value()) {
+                    let offset = geo.loc + place.offset;
+                    let xray_pos = XrayPos::new(offset, place.scale).offset(tile_pos);
+                    tile.render(ctx.r(), tile_pos, xray_pos, false, &mut |elem| {
+                        let elem = FloatingSpaceRenderElement::from(elem);
+                        let elem = WorkspaceRenderElement::from(elem);
+                        // Not cropped: neighbors are out of sight, or on their way there.
+                        let all = Rectangle::new(
+                            Point::from((-i32::MAX / 2, -i32::MAX / 2)),
+                            Size::from((i32::MAX, i32::MAX)),
+                        );
+                        let Some(elem) = CropRenderElement::from_element(elem, scale, all) else {
+                            return;
+                        };
+                        let elem = RescaleRenderElement::from_element(
+                            MonitorInnerRenderElement::from(elem),
+                            Point::from((0, 0)),
+                            place.scale,
+                        );
+                        push(RelocateRenderElement::from_element(
+                            elem,
+                            offset.to_physical_precise_round(scale),
+                            Relocate::Relative,
+                        ));
+                    });
+                }
+                continue;
+            }
+
             let xray_pos = XrayPos::new(geo.loc, zoom);
 
             ws.render_floating(ctx.r(), xray_pos, focus_ring, false, push!());
@@ -1805,36 +1831,6 @@ impl<W: LayoutElement> Monitor<W> {
 
             // Porcelain: the windows that the maximized window covers.
             ws.render_floating(ctx.r(), xray_pos, focus_ring, true, push!());
-        }
-    }
-
-    pub fn render_workspace_shadows<R: NiriRenderer>(
-        &self,
-        renderer: &mut R,
-        push: &mut dyn FnMut(MonitorRenderElement<R>),
-    ) {
-        let Some(progress) = self.overview_progress.as_ref().map(|p| p.clamped_value()) else {
-            return;
-        };
-        let alpha = progress.clamp(0., 1.) as f32;
-
-        let _span = tracy_client::span!("Monitor::render_workspace_shadows");
-
-        let scale = self.scale.fractional_scale();
-        let zoom = self.overview_zoom();
-
-        for (ws, geo) in self.workspaces_with_render_geo() {
-            ws.render_shadow(renderer, &mut |elem| {
-                let elem = elem.with_alpha(alpha);
-                let elem = MonitorInnerRenderElement::Shadow(elem);
-                let elem = RescaleRenderElement::from_element(elem, Point::from((0, 0)), zoom);
-                let elem = RelocateRenderElement::from_element(
-                    elem,
-                    geo.loc.to_physical_precise_round(scale),
-                    Relocate::Relative,
-                );
-                push(elem);
-            });
         }
     }
 

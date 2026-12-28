@@ -83,6 +83,7 @@ pub mod monitor;
 pub mod opening_window;
 pub mod scrolling;
 pub mod shadow;
+pub mod spread;
 pub mod tab_indicator;
 pub mod tile;
 // Porcelain: compositor-drawn title bars.
@@ -1553,6 +1554,9 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn activate_window(&mut self, window: &W::Id) {
+        // Porcelain: choosing a window, there or in the dock, leaves the overview.
+        self.close_overview();
+
         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
             if move_.tile.window().id() == window {
                 return;
@@ -3810,7 +3814,18 @@ impl<W: LayoutElement> Layout<W> {
         None
     }
 
+    /// Porcelain: whether the overview would show anything.
+    fn has_windows_to_spread(&self) -> bool {
+        self.monitors()
+            .any(|mon| mon.active_workspace_ref().has_visible_windows())
+    }
+
     pub fn overview_gesture_begin(&mut self) {
+        // Porcelain: an empty desktop looks the same in the overview, but takes the keyboard.
+        if self.overview_progress.is_none() && !self.has_windows_to_spread() {
+            return;
+        }
+
         self.overview_open = true;
 
         let value = self.overview_progress.take().map_or(0., |p| p.value());
@@ -3888,6 +3903,11 @@ impl<W: LayoutElement> Layout<W> {
         start_pos_within_output: Point<f64, Logical>,
     ) -> bool {
         if self.interactive_move.is_some() {
+            return false;
+        }
+
+        // Porcelain: in the overview, windows aren't where they really are.
+        if self.overview_progress.is_some() {
             return false;
         }
 
@@ -4689,6 +4709,11 @@ impl<W: LayoutElement> Layout<W> {
     }
 
     pub fn toggle_overview(&mut self) {
+        // Porcelain: as above.
+        if self.overview_progress.is_none() && !self.has_windows_to_spread() {
+            return;
+        }
+
         self.overview_open = !self.overview_open;
 
         let from = self.overview_progress.take().map_or(0., |p| p.value());
@@ -5106,13 +5131,8 @@ impl<W: LayoutElement> Default for MonitorSet<W> {
     }
 }
 
-fn compute_overview_zoom(options: &Options, overview_progress: Option<f64>) -> f64 {
-    // Clamp to some sane values.
-    let zoom = options.overview.zoom.clamp(0.0001, 0.75);
-
-    if let Some(p) = overview_progress {
-        (1. - p * (1. - zoom)).max(0.0001)
-    } else {
-        1.
-    }
+/// Porcelain: always 1. The desktop doesn't get smaller in the overview, its windows spread out on
+/// it (`spread.rs`).
+fn compute_overview_zoom(_options: &Options, _overview_progress: Option<f64>) -> f64 {
+    1.
 }

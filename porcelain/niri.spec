@@ -74,6 +74,9 @@ export CARGO_PROFILE_RELEASE_STRIP=debuginfo
 export NIRI_BUILD_VERSION_STRING="%{version}-%{porcelain_release} (Porcelain, %{commit})"
 cargo build --release --frozen --offline
 
+# What it is made of asks that its licenses come along.
+porcelain/licenses.sh vendor niri > crates-LICENSES.txt
+
 target/release/niri completions bash > niri.bash
 target/release/niri completions fish > niri.fish
 target/release/niri completions zsh > _niri
@@ -102,7 +105,7 @@ install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/n
 %systemd_user_postun niri.service
 
 %files
-%license LICENSE porcelain/feather-LICENSE.txt
+%license LICENSE porcelain/feather-LICENSE.txt crates-LICENSES.txt
 %doc README.md
 %{_bindir}/niri
 %{_bindir}/niri-session
@@ -119,5 +122,10 @@ install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/n
 %{zsh_completions_dir}/_niri
 
 %changelog
+* Mon Dec 28 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-19.porcelain
+- Three fingers up spread the windows of the desktop out side by side
+- Alt+Tab shows small pictures of the windows on a glass panel
+- The licenses of the crates that niri is made of come along
+
 * Sat Dec 19 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-1.porcelain
 - Floating windows by default; focus ring off; no hotkey overlay at login

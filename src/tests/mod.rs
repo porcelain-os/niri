@@ -17,6 +17,7 @@ mod porcelain_mod_alone;
 mod porcelain_password;
 mod porcelain_reach;
 mod porcelain_shell_keys;
+mod porcelain_spread;
 mod porcelain_stacking;
 // Porcelain: compositor-drawn title bars.
 mod porcelain_title_bars;
