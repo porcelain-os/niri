@@ -1622,6 +1622,12 @@ pub mod file {
     pub const DROP_HEIGHT: f64 = 120.0;
 }
 
+pub mod spread {
+    /// All windows at once, side by side. A window is never larger than this much of itself, so that even one alone
+    /// shows that this isn't the usual desktop.
+    pub const LARGEST: f64 = 0.9;
+}
+
 pub mod switcher {
     //! Alt+Tab: every open window as a small picture on one glass panel (radius.card) in the middle of the screen. The
     //! chosen one lies on color.selection.

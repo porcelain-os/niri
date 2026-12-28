@@ -23,7 +23,7 @@ const PICTURE_HEIGHT: f64 = switcher::PICTURE_HEIGHT;
 
 /// A window's field: tile and title above the picture.
 const ITEM_WIDTH: f64 = switcher::ITEM_WIDTH;
-const ITEM_HEIGHT: f64 = 3. * switcher::ITEM_PADDING + app_tile::SMALL_SIZE + PICTURE_HEIGHT;
+const ITEM_HEIGHT: f64 = app_tile::SMALL_SIZE + PICTURE_HEIGHT + 3. * switcher::ITEM_PADDING;
 
 fn item_size() -> Size<f64, Logical> {
     Size::from((ITEM_WIDTH, ITEM_HEIGHT))

@@ -4,14 +4,14 @@
 
 use std::cmp::Ordering;
 
-use niri_config::porcelain::theme::space;
+use niri_config::porcelain::theme::{space, spread as design};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// Space between the windows, and around them.
 const GAP: f64 = space::HUGE;
 
 /// Even one small window becomes a little smaller, to show that this isn't the usual desktop.
-const LARGEST: f64 = 0.9;
+const LARGEST: f64 = design::LARGEST;
 
 /// Where a window goes: it is scaled around the corner of the desktop, and then moved.
 #[derive(Debug, Clone, Copy, PartialEq)]
