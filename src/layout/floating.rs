@@ -317,7 +317,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
 
     /// Porcelain: a window's shadow fades out as a window above comes to cover it, so that the
     /// shadows of windows stacked on top of each other don't add up to a black rim.
-    fn update_shadow_strengths(&mut self) {
+    ///
+    /// Spread out in the overview, by `spread`, none covers another.
+    fn update_shadow_strengths(&mut self, spread: f64) {
         let areas: Vec<_> = self
             .tiles_with_offsets()
             .map(|(tile, offset)| {
@@ -341,12 +343,17 @@ impl<W: LayoutElement> FloatingSpace<W> {
                     (out / theme::window::SHADOW_MERGE).clamp(0., 1.)
                 })
                 .fold(1., f64::min);
-            tile.set_shadow_strength(strength);
+            tile.set_shadow_strength(strength + (1. - strength) * spread);
         }
     }
 
-    pub fn update_render_elements(&mut self, is_active: bool, view_rect: Rectangle<f64, Logical>) {
-        self.update_shadow_strengths();
+    pub fn update_render_elements(
+        &mut self,
+        is_active: bool,
+        view_rect: Rectangle<f64, Logical>,
+        spread: f64,
+    ) {
+        self.update_shadow_strengths(spread);
 
         let active = self.active_window_id.clone();
         for (tile, offset) in self.tiles_with_offsets_mut() {

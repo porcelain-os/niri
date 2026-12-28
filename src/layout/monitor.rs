@@ -272,7 +272,8 @@ impl OverviewProgress {
             OverviewProgress::Animation(anim) => anim.value(),
             OverviewProgress::Value(v) => *v,
         }
-    }}
+    }
+}
 
 impl From<&super::OverviewProgress> for OverviewProgress {
     fn from(value: &super::OverviewProgress) -> Self {
@@ -1109,8 +1110,10 @@ impl<W: LayoutElement> Monitor<W> {
             .as_ref()
             .and_then(|hint| hint.workspace.existing_id());
 
+        let progress = self.overview_progress.as_ref();
+        let spread = progress.map_or(0., |p| p.value().clamp(0., 1.));
         for (ws, geo) in self.workspaces_with_render_geo_mut(true) {
-            ws.update_render_elements(is_active);
+            ws.update_render_elements(is_active, spread);
 
             if Some(ws.id()) == insert_hint_ws_id {
                 insert_hint_ws_geo = Some(geo);

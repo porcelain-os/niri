@@ -11,13 +11,9 @@ fn create_thumbnail() -> Thumbnail {
         on_current_workspace: false,
         app_id: None,
         size: Size::new(100, 100),
-        clock: Clock::with_time(Duration::ZERO),
-        config: niri_config::MruPreviews::default(),
-        open_animation: None,
-        move_animation: None,
         title_texture: Default::default(),
-        background: RefCell::new(FocusRing::new(Default::default())),
-        border: RefCell::new(FocusRing::new(Default::default())),
+        tile: Default::default(),
+        backing: RefCell::new(BorderRenderElement::empty()),
     }
 }
 

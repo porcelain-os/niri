@@ -15,7 +15,9 @@ const MARKER: &str = "not a design value";
 
 /// Porcelain's own files, checked whole.
 const OWN_FILES: &[&str] = &[
+    "src/layout/spread.rs",
     "src/layout/title_bar.rs",
+    "src/ui/mru/panel.rs",
     "src/input/title_bar_grab.rs",
     "niri-config/src/porcelain.rs",
 ];

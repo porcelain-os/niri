@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::ensure;
+use niri_config::porcelain::theme::switcher;
 use niri_config::{
     Action, Bind, Color, Config, CornerRadius, GradientInterpolation, Key, Modifiers, MruDirection,
     MruFilter, MruScope, Trigger,
@@ -18,65 +19,33 @@ use smithay::backend::renderer::element::utils::{
 };
 use smithay::backend::renderer::element::Kind;
 use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
-use smithay::backend::renderer::Color32F;
 use smithay::input::keyboard::Keysym;
 use smithay::output::Output;
 use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
 
 use crate::animation::{Animation, Clock};
-use crate::layout::focus_ring::{FocusRing, FocusRingRenderElement};
 use crate::layout::{Layout, LayoutElement as _, LayoutElementRenderElement};
 use crate::niri::Niri;
 use crate::niri_render_elements;
+use crate::render_helpers::background_effect::BackgroundEffectElement;
 use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::clipped_surface::ClippedSurfaceRenderElement;
-use crate::render_helpers::gradient_fade_texture::GradientFadeTextureRenderElement;
 use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenRenderElement};
 use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
-use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
 use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
+use crate::render_helpers::window_frame::WindowFrameRenderElement;
 use crate::render_helpers::RenderCtx;
-use crate::utils::{
-    baba_is_float_offset, output_size, round_logical_in_physical, to_physical_precise_round,
-    with_toplevel_role,
-};
+use crate::utils::{output_size, to_physical_precise_round, with_toplevel_role};
 use crate::window::mapped::MappedId;
 use crate::window::Mapped;
 
+mod panel;
+use panel::{Panel, Places};
 #[cfg(test)]
 mod tests;
 
-/// Windows up to this size don't get scaled further down.
-const PREVIEW_MIN_SIZE: f64 = 16.;
-
-/// Border width on the selected window preview.
-const BORDER: f64 = 2.;
-
-/// Gap from the window preview to the window title.
-const TITLE_GAP: f64 = 14.;
-
-/// Gap between thumbnails.
-const GAP: f64 = 16.;
-
-/// How much of the next window will always peek from the side of the screen.
-const STRUT: f64 = 192.;
-
-/// Padding in the scope indication panel.
-const PANEL_PADDING: i32 = 12;
-
-/// Border size of the scope indication panel.
-const PANEL_BORDER: i32 = 4;
-
-/// Backdrop color behind the previews.
-const BACKDROP_COLOR: Color32F = Color32F::new(0., 0., 0., 0.8);
-
-/// Font used to render the window titles.
-const FONT: &str = "sans 14px";
-
 /// Scopes in the order they are cycled through.
-///
-/// Count must match one defined in `generate_scope_panels()`.
 static SCOPE_CYCLE: [MruScope; 3] = [MruScope::All, MruScope::Workspace, MruScope::Output];
 
 /// Window MRU traversal context.
@@ -117,10 +86,10 @@ niri_render_elements! {
 
 niri_render_elements! {
     WindowMruUiRenderElement<R> => {
-        SolidColor = SolidColorRenderElement,
         TextureElement = PrimaryGpuTextureRenderElement,
-        GradientFadeElem = GradientFadeTextureRenderElement,
-        FocusRing = FocusRingRenderElement,
+        Fill = BorderRenderElement,
+        Frame = WindowFrameRenderElement,
+        Glass = BackgroundEffectElement,
         Offscreen = OffscreenRenderElement,
         Thumbnail = RelocateRenderElement<RescaleRenderElement<ThumbnailRenderElement<R>>>,
     }
@@ -143,12 +112,6 @@ struct Inner {
     /// List of Window Ids to display in the MRU UI.
     wmru: WindowMru,
 
-    /// View position relative to the leftmost visible window.
-    view_pos: ViewPos,
-
-    // If true, don't automatically move the current thumbnail in-view. Set on pointer motion.
-    freeze_view: bool,
-
     /// Animation clock.
     clock: Clock,
 
@@ -161,28 +124,11 @@ struct Inner {
     /// Output the UI was opened on.
     output: Output,
 
-    /// Scope panel textures.
-    scope_panel: RefCell<ScopePanel>,
-
-    /// Backdrop buffers for each output.
-    backdrop_buffers: RefCell<HashMap<Output, SolidColorBuffer>>,
+    /// Porcelain: the glass panel under the windows.
+    panel: RefCell<Panel>,
 
     /// Offscreen buffer for the closing fade animation on the main output.
     offscreen: OffscreenBuffer,
-}
-
-#[derive(Debug)]
-enum ViewPos {
-    /// The view position is static.
-    Static(f64),
-    /// The view position is animating.
-    Animation(Animation),
-}
-
-#[derive(Debug)]
-struct MoveAnimation {
-    anim: Animation,
-    from: f64,
 }
 
 type MruTexture = TextureBuffer<GlesTexture>;
@@ -192,14 +138,8 @@ type MruTexture = TextureBuffer<GlesTexture>;
 struct TitleTexture {
     title: String,
     scale: f64,
+    color: Color,
     texture: Option<Option<MruTexture>>,
-}
-
-/// Cached scope panel textures.
-#[derive(Debug, Default)]
-struct ScopePanel {
-    scale: f64,
-    textures: Option<Option<[MruTexture; 3]>>,
 }
 
 #[derive(Debug)]
@@ -220,30 +160,15 @@ struct Thumbnail {
     /// Cached size of the window.
     size: Size<i32, Logical>,
 
-    clock: Clock,
-    config: niri_config::MruPreviews,
-    open_animation: Option<Animation>,
-    move_animation: Option<MoveAnimation>,
     title_texture: RefCell<TitleTexture>,
-    background: RefCell<FocusRing>,
-    border: RefCell<FocusRing>,
+    /// Porcelain: the app's tile, and what is behind a see-through window.
+    tile: RefCell<Option<Option<MruTexture>>>,
+    backing: RefCell<BorderRenderElement>,
 }
 
 impl Thumbnail {
-    fn from_mapped(mapped: &Mapped, clock: Clock, config: niri_config::MruPreviews) -> Self {
+    fn from_mapped(mapped: &Mapped) -> Self {
         let app_id = with_toplevel_role(mapped.toplevel(), |role| role.app_id.clone());
-
-        let background = FocusRing::new(niri_config::FocusRing {
-            off: false,
-            width: 0.,
-            active_gradient: None,
-            ..Default::default()
-        });
-        let border = FocusRing::new(niri_config::FocusRing {
-            off: false,
-            active_gradient: None,
-            ..Default::default()
-        });
 
         Self {
             id: mapped.id(),
@@ -252,74 +177,14 @@ impl Thumbnail {
             on_current_workspace: false,
             app_id,
             size: mapped.size(),
-            clock,
-            config,
-            open_animation: None,
-            move_animation: None,
             title_texture: Default::default(),
-            background: RefCell::new(background),
-            border: RefCell::new(border),
+            tile: Default::default(),
+            backing: RefCell::new(BorderRenderElement::empty()),
         }
-    }
-
-    fn are_animations_ongoing(&self) -> bool {
-        self.open_animation.is_some() || self.move_animation.is_some()
-    }
-
-    fn advance_animations(&mut self) {
-        self.open_animation.take_if(|a| a.is_done());
-        self.move_animation.take_if(|a| a.anim.is_done());
-    }
-
-    /// Animate thumbnail motion from given location.
-    fn animate_move_from_with_config(&mut self, from: f64, config: niri_config::Animation) {
-        let current_offset = self.render_offset();
-
-        // Preserve the previous config if ongoing.
-        let anim = self.move_animation.take().map(|ma| ma.anim);
-        let anim = anim
-            .map(|anim| anim.restarted(1., 0., 0.))
-            .unwrap_or_else(|| Animation::new(self.clock.clone(), 1., 0., 0., config));
-
-        self.move_animation = Some(MoveAnimation {
-            anim,
-            from: from + current_offset,
-        });
-    }
-
-    fn animate_open_with_config(&mut self, config: niri_config::Animation) {
-        self.open_animation = Some(Animation::new(self.clock.clone(), 0., 1., 0., config));
-    }
-
-    fn render_offset(&self) -> f64 {
-        self.move_animation
-            .as_ref()
-            .map(|ma| ma.from * ma.anim.value())
-            .unwrap_or_default()
     }
 
     fn update_window(&mut self, mapped: &Mapped) {
         self.size = mapped.size();
-    }
-
-    fn preview_size(&self, output_size: Size<f64, Logical>, scale: f64) -> Size<f64, Logical> {
-        let max_height = f64::max(1., self.config.max_height);
-        let max_scale = f64::max(0.001, self.config.max_scale);
-
-        let max_height = f64::min(max_height, output_size.h * max_scale);
-        let output_ratio = output_size.w / output_size.h;
-        let max_width = max_height * output_ratio;
-
-        let size = self.size.to_f64();
-        let min_scale = f64::min(1., PREVIEW_MIN_SIZE / f64::max(size.w, size.h));
-
-        let thumb_scale = f64::min(max_width / size.w, max_height / size.h);
-        let thumb_scale = f64::min(max_scale, thumb_scale);
-        let thumb_scale = f64::max(min_scale, thumb_scale);
-        let size = size.to_f64().upscale(thumb_scale);
-
-        // Round to physical pixels.
-        size.to_physical_precise_round(scale).to_logical(scale)
     }
 
     fn title_texture(
@@ -327,53 +192,65 @@ impl Thumbnail {
         renderer: &mut GlesRenderer,
         mapped: &Mapped,
         scale: f64,
+        color: Color,
     ) -> Option<MruTexture> {
         with_toplevel_role(mapped.toplevel(), |role| {
-            role.title
-                .as_ref()
-                .and_then(|title| self.title_texture.borrow_mut().get(renderer, title, scale))
+            let title = role.title.as_ref()?;
+            let mut texture = self.title_texture.borrow_mut();
+            texture.get(renderer, title, scale, color)
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render<R: NiriRenderer>(
         &self,
         mut ctx: RenderCtx<R>,
-        config: &niri_config::RecentWindows,
         mapped: &Mapped,
-        preview_geo: Rectangle<f64, Logical>,
+        item: Point<f64, Logical>,
         scale: f64,
-        is_active: bool,
-        bob_y: f64,
+        look: niri_config::Porcelain,
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
     ) {
         let _span = tracy_client::span!("Thumbnail::render");
 
-        let round = move |logical: f64| round_logical_in_physical(scale, logical);
-        let padding = round(config.highlight.padding);
-        let title_gap = round(TITLE_GAP);
-
         let s = Scale::from(scale);
+        let palette = panel::palette(look);
 
-        let preview_alpha = self
-            .open_animation
-            .as_ref()
-            .map_or(1., |a| a.clamped_value() as f32)
-            .clamp(0., 1.);
+        let tile = self.app_id.as_ref().and_then(|app_id| {
+            let mut tile = self.tile.borrow_mut();
+            let load = || panel::load_tile(ctx.as_gles().renderer, app_id, scale).ok();
+            tile.get_or_insert_with(load).clone()
+        });
+        if let Some(tile) = tile {
+            push(panel::tile_element(tile, item).into());
+        }
 
-        let bob_y = if mapped.rules().baba_is_float == Some(true) {
-            bob_y
-        } else {
-            0.
-        };
-        let bob_offset = Point::new(0., bob_y);
+        // Hide title for blocked-out windows.
+        let should_block_out = ctx.target.should_block_out(mapped.rules().block_out_from);
+        let color = niri_config::porcelain::color(palette.text);
+        let title = self.title_texture(ctx.as_gles().renderer, mapped, scale, color);
+        if let Some(texture) = title.filter(|_| !should_block_out) {
+            let place = panel::title_place(item, texture.logical_size().h);
+            let place = place.to_physical_precise_round(scale).to_logical(scale);
+            let elem = TextureRenderElement::from_texture_buffer(
+                texture,
+                place,
+                1.,
+                None,
+                None,
+                Kind::Unspecified,
+            );
+            push(PrimaryGpuTextureRenderElement(elem).into());
+        }
 
-        // Clip thumbnails to their geometry.
-        let radius = if mapped.sizing_mode().is_normal() {
-            mapped.geometry_corner_radius()
-        } else {
-            CornerRadius::default()
-        };
+        // Whole pixels, so that the picture has crisp edges.
+        let preview_geo = panel::picture(self.size.to_f64(), item);
+        let preview_geo = preview_geo
+            .to_physical_precise_round(scale)
+            .to_logical(scale);
+
+        // Clip thumbnails to their geometry. The corners get smaller with the window.
+        let radius = switcher::PICTURE_RADIUS * f64::from(self.size.w) / preview_geo.size.w;
+        let radius = CornerRadius::from(radius as f32);
 
         let has_border_shader = BorderRenderElement::has_shader(ctx.renderer);
         let clip_shader = ClippedSurfaceRenderElement::shader(ctx.renderer).cloned();
@@ -433,138 +310,28 @@ impl Thumbnail {
                 x: preview_geo.size.w / geo.size.w,
                 y: preview_geo.size.h / geo.size.h,
             };
-            let offset = Point::new(
-                preview_geo.size.w - (geo.size.w * thumb_scale.x),
-                preview_geo.size.h - (geo.size.h * thumb_scale.y),
-            )
-            .downscale(2.);
             let elem = RescaleRenderElement::from_element(elem, Point::new(0, 0), thumb_scale);
             let elem = RelocateRenderElement::from_element(
                 elem,
-                (preview_geo.loc + offset + bob_offset).to_physical_precise_round(scale),
+                preview_geo.loc.to_physical_precise_round(scale),
                 Relocate::Relative,
             );
             WindowMruUiRenderElement::Thumbnail(elem)
         };
 
         // FIXME: this could use mipmaps, for that it should be rendered through an offscreen.
-        mapped.render_normal(ctx.r(), Point::new(0., 0.), s, preview_alpha, &mut |elem| {
+        mapped.render_normal(ctx.r(), Point::new(0., 0.), s, 1., &mut |elem| {
             let elem = clip(elem);
             let elem = downscale(elem);
             push(elem)
         });
 
-        let mut title_size = None;
-        let title_texture = self.title_texture(ctx.as_gles().renderer, mapped, scale);
-        let title_texture = title_texture.map(|texture| {
-            let mut size = texture.logical_size();
-            size.w = f64::min(size.w, preview_geo.size.w);
-            title_size = Some(size);
-            (texture, size)
-        });
-
-        // Hide title for blocked-out windows, but only after computing the title size. This way,
-        // the background and the border won't have to oscillate in size between normal and
-        // screencast renders, causing excessive damage.
-        let should_block_out = ctx.target.should_block_out(mapped.rules().block_out_from);
-        let title_texture = title_texture.filter(|_| !should_block_out);
-
-        if let Some((texture, size)) = title_texture {
-            // Clip from the right if it doesn't fit.
-            let src = Rectangle::from_size(size);
-
-            let loc = preview_geo.loc
-                + Point::new(
-                    (preview_geo.size.w - size.w) / 2.,
-                    preview_geo.size.h + title_gap,
-                );
-            let loc = loc.to_physical_precise_round(scale).to_logical(scale);
-            let texture = TextureRenderElement::from_texture_buffer(
-                texture,
-                loc,
-                preview_alpha,
-                Some(src),
-                None,
-                Kind::Unspecified,
-            );
-
-            let ctx = ctx.as_gles();
-            if let Some(program) = GradientFadeTextureRenderElement::shader(ctx.renderer) {
-                let elem = GradientFadeTextureRenderElement::new(texture, program);
-                push(WindowMruUiRenderElement::GradientFadeElem(elem));
-            } else {
-                let elem = PrimaryGpuTextureRenderElement(texture);
-                push(WindowMruUiRenderElement::TextureElement(elem));
-            }
-        }
-
-        let is_urgent = mapped.is_urgent();
-        if is_active || is_urgent {
-            let padding = Point::new(padding, padding);
-
-            let mut size = preview_geo.size;
-            size += padding.to_size().upscale(2.);
-
-            if let Some(title_size) = title_size {
-                size.h += title_gap + title_size.h;
-                // Subtract half the padding so it looks more balanced visually.
-                size.h -= round(padding.y / 2.);
-            }
-
-            // FIXME: gradient support (will require passing down correct view_rect).
-            let mut color = if is_urgent {
-                config.highlight.urgent_color
-            } else {
-                config.highlight.active_color
-            };
-            if !is_active {
-                color *= 0.4;
-            }
-
-            let radius = CornerRadius::from(config.highlight.corner_radius as f32);
-
-            let loc = preview_geo.loc - padding;
-
-            let mut background = self.background.borrow_mut();
-            let mut config = *background.config();
-            config.active_color = color;
-            background.update_config(config);
-            background.update_render_elements(
-                size,
-                true,
-                false,
-                false,
-                Rectangle::default(),
-                radius,
-                scale,
-                0.5,
-            );
-            background.render(ctx.renderer, loc, &mut |elem| {
-                push(WindowMruUiRenderElement::FocusRing(elem))
-            });
-
-            let mut border = self.border.borrow_mut();
-            let mut config = *border.config();
-            config.off = !is_active;
-            config.width = round(BORDER);
-            config.active_color = color;
-            border.update_config(config);
-            border.set_thicken_corners(false);
-            border.update_render_elements(
-                size,
-                true,
-                true,
-                false,
-                Rectangle::default(),
-                radius.expanded_by(config.width as f32),
-                scale,
-                1.,
-            );
-
-            border.render(ctx.renderer, loc, &mut |elem| {
-                push(WindowMruUiRenderElement::FocusRing(elem))
-            });
-        }
+        // Our own apps' windows are glass: they need something behind them here, too.
+        let mut backing = self.backing.borrow_mut();
+        let solid = niri_config::porcelain::color(palette.solid);
+        let radius = switcher::PICTURE_RADIUS;
+        panel::fill(&mut backing, preview_geo.size, solid, radius, scale);
+        push(backing.clone().with_location(preview_geo.loc).into());
     }
 }
 
@@ -579,7 +346,6 @@ impl WindowMru {
             };
         };
 
-        let config = niri.config.borrow().recent_windows.previews;
         let mut thumbnails = Vec::new();
         for (mon, ws_idx, ws) in niri.layout.workspaces() {
             let mon = mon.expect("an active output exists so all workspaces have a monitor");
@@ -587,7 +353,7 @@ impl WindowMru {
             let on_current_workspace = on_current_output && mon.active_workspace_idx() == ws_idx;
 
             for mapped in ws.windows() {
-                let mut thumbnail = Thumbnail::from_mapped(mapped, niri.clock.clone(), config);
+                let mut thumbnail = Thumbnail::from_mapped(mapped);
                 thumbnail.on_current_output = on_current_output;
                 thumbnail.on_current_workspace = on_current_workspace;
                 thumbnails.push(thumbnail);
@@ -630,27 +396,12 @@ impl WindowMru {
         self.thumbnails.iter().filter(move |t| matches(t))
     }
 
-    fn thumbnails_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Thumbnail> {
-        let matches = match_filter(self.scope, self.app_id_filter.as_deref());
-        self.thumbnails.iter_mut().filter(move |t| matches(t))
-    }
-
     fn thumbnails_with_idx(&self) -> impl DoubleEndedIterator<Item = (usize, &Thumbnail)> {
         let matches = match_filter(self.scope, self.app_id_filter.as_deref());
         self.thumbnails
             .iter()
             .enumerate()
             .filter(move |(_, t)| matches(t))
-    }
-
-    fn are_animations_ongoing(&self) -> bool {
-        self.thumbnails.iter().any(|t| t.are_animations_ongoing())
-    }
-
-    fn advance_animations(&mut self) {
-        for thumbnail in &mut self.thumbnails {
-            thumbnail.advance_animations();
-        }
     }
 
     fn forward(&mut self) {
@@ -807,20 +558,6 @@ impl WindowMru {
 
         Some(self.thumbnails.remove(idx))
     }
-
-    /// Returns the thumbnail if it's visible to the left of the currently selected one.
-    fn thumbnail_left_of_current(&self, id: MappedId) -> Option<&Thumbnail> {
-        for thumbnail in self.thumbnails() {
-            if Some(thumbnail.id) == self.current_id {
-                // We found the current window first, so the queried one is *not* to the left.
-                return None;
-            } else if thumbnail.id == id {
-                // We found the queried window first, so the current one is to the right of it.
-                return Some(thumbnail);
-            }
-        }
-        None
-    }
 }
 
 fn matches(scope: MruScope, app_id_filter: Option<&str>, thumbnail: &Thumbnail) -> bool {
@@ -844,55 +581,6 @@ fn match_filter(scope: MruScope, app_id_filter: Option<&str>) -> impl Fn(&Thumbn
     move |thumbnail| matches(scope, app_id_filter, thumbnail)
 }
 
-impl ViewPos {
-    fn current(&self) -> f64 {
-        match self {
-            ViewPos::Static(pos) => *pos,
-            ViewPos::Animation(anim) => anim.value(),
-        }
-    }
-
-    fn target(&self) -> f64 {
-        match self {
-            ViewPos::Static(pos) => *pos,
-            ViewPos::Animation(anim) => anim.to(),
-        }
-    }
-
-    fn are_animations_ongoing(&self) -> bool {
-        match self {
-            ViewPos::Static(_) => false,
-            ViewPos::Animation(_) => true,
-        }
-    }
-
-    fn advance_animations(&mut self) {
-        if let ViewPos::Animation(anim) = self {
-            if anim.is_done() {
-                *self = ViewPos::Static(anim.to());
-            }
-        }
-    }
-
-    fn animate_from_with_config(
-        &mut self,
-        from: f64,
-        config: niri_config::Animation,
-        clock: Clock,
-    ) {
-        // FIXME: also compute and use current velocity.
-        let anim = Animation::new(clock, self.current() + from, self.target(), 0., config);
-        *self = ViewPos::Animation(anim);
-    }
-
-    fn offset(&mut self, delta: f64) {
-        match self {
-            ViewPos::Static(pos) => *pos += delta,
-            ViewPos::Animation(anim) => anim.offset(delta),
-        }
-    }
-}
-
 impl WindowMruUi {
     pub fn new(config: Rc<RefCell<Config>>) -> Self {
         let mut rv = Self {
@@ -911,15 +599,6 @@ impl WindowMruUi {
         self.dynamic_opened_binds = make_dynamic_opened_binds(&self.config.borrow());
     }
 
-    pub fn update_config(&mut self) {
-        let inner = match &mut self.state {
-            UiState::Open(inner) => inner,
-            UiState::Closing { inner, .. } => inner,
-            UiState::Closed { .. } => return,
-        };
-        inner.update_config();
-    }
-
     pub fn is_open(&self) -> bool {
         matches!(self.state, UiState::Open { .. })
     }
@@ -932,19 +611,15 @@ impl WindowMruUi {
         let open_delay = self.config.borrow().recent_windows.open_delay_ms;
         let open_delay = Duration::from_millis(u64::from(open_delay));
 
-        let mut inner = Inner {
+        let inner = Inner {
             wmru,
-            view_pos: ViewPos::Static(0.),
-            freeze_view: false,
             open_at: clock.now_unadjusted() + open_delay,
             clock,
             config: self.config.clone(),
             output,
-            scope_panel: Default::default(),
-            backdrop_buffers: Default::default(),
+            panel: RefCell::new(Panel::new()),
             offscreen: OffscreenBuffer::default(),
         };
-        inner.view_pos = ViewPos::Static(inner.compute_view_pos());
 
         self.state = UiState::Open(inner);
     }
@@ -989,10 +664,9 @@ impl WindowMruUi {
         let UiState::Open(inner) = &mut self.state else {
             return;
         };
-        inner.freeze_view = false;
 
         if let Some(filter) = filter {
-            inner.set_filter(filter);
+            inner.wmru.set_filter(filter);
         }
 
         match dir {
@@ -1005,8 +679,7 @@ impl WindowMruUi {
         let UiState::Open(inner) = &mut self.state else {
             return;
         };
-        inner.freeze_view = false;
-        inner.set_scope(scope);
+        inner.wmru.set_scope(scope);
     }
 
     pub fn cycle_scope(&mut self) {
@@ -1033,8 +706,6 @@ impl WindowMruUi {
             return None;
         }
 
-        inner.freeze_view = true;
-
         let id = inner.thumbnail_under(pos_within_output);
         if let Some(id) = id {
             inner.wmru.set_current(id);
@@ -1046,7 +717,6 @@ impl WindowMruUi {
         let UiState::Open(inner) = &mut self.state else {
             return;
         };
-        inner.freeze_view = false;
         inner.wmru.first();
     }
 
@@ -1054,7 +724,6 @@ impl WindowMruUi {
         let UiState::Open(inner) = &mut self.state else {
             return;
         };
-        inner.freeze_view = false;
         inner.wmru.last();
     }
 
@@ -1114,34 +783,25 @@ impl WindowMruUi {
 
         let _span = tracy_client::span!("WindowMruUi::render_output");
 
+        if *output != inner.output {
+            return;
+        }
+
         let alpha = progress.clamp(0., 1.) as f32;
+        let scale = output.current_scale().fractional_scale();
+        let panel = inner.update_panel();
 
-        // Put a backdrop above the current desktop view to contrast the thumbnails.
-        let mut buffers = inner.backdrop_buffers.borrow_mut();
-        let buffer = buffers.entry(output.clone()).or_default();
-        buffer.resize(output_size(output));
-        buffer.set_color(BACKDROP_COLOR);
-        let render_backdrop = |alpha| {
-            SolidColorRenderElement::from_buffer(
-                buffer,
-                Point::new(0., 0.),
-                alpha,
-                Kind::Unspecified,
-            )
-            // Can't wrap into WindowMruUiRenderElement::SolidColor() right here since we have
-            // different <R> generic in offscreen vs. normal path.
-        };
-
-        // During the closing fade, use an offscreen to avoid transparent compositing artifacts.
-        let mut pushed_offscreen = false;
-        if *output == inner.output && alpha < 1. {
+        if alpha == 1. {
+            // Render everything directly, without an offscreen.
+            inner.render(niri, ctx.r(), &mut |elem| push(elem));
+        } else {
+            // During the closing fade, use an offscreen to avoid transparent compositing
+            // artifacts.
             let mut ctx = ctx.as_gles();
 
             let mut elems = Vec::new();
             inner.render(niri, ctx.r(), &mut |elem| elems.push(elem));
-            elems.push(WindowMruUiRenderElement::SolidColor(render_backdrop(1.)));
 
-            let scale = output.current_scale().fractional_scale();
             match inner
                 .offscreen
                 .render(ctx.renderer, Scale::from(scale), &elems)
@@ -1158,26 +818,21 @@ impl WindowMruUi {
                     //
                     // Anyhow, this is not very noticeable since Alt-Tab closing happens quickly.
                     push(WindowMruUiRenderElement::Offscreen(elem.with_alpha(alpha)));
-                    pushed_offscreen = true;
                 }
                 Err(err) => {
+                    // It looks better to hide the previews immediately than to render them with
+                    // alpha = 1. during a fade-out.
                     warn!("error rendering MRU to offscreen for fade-out: {err:?}");
+                    return;
                 }
             }
         }
 
-        // When alpha is 1., render everything directly, without an offscreen.
-        //
-        // This is not used as fallback when offscreen fails to render because it looks better to
-        // hide the previews immediately than to render them with alpha = 1. during a fade-out.
-        if *output == inner.output && alpha == 1. {
-            inner.render(niri, ctx, &mut |elem| push(elem));
-        }
-
-        // This is used for both normal elems and for other outputs.
-        if !pushed_offscreen {
-            push(WindowMruUiRenderElement::SolidColor(render_backdrop(alpha)));
-        }
+        // Porcelain: what is behind the glass is never offscreen.
+        inner
+            .panel
+            .borrow()
+            .render_glass(ctx, panel, scale, alpha, push);
     }
 
     pub fn are_animations_ongoing(&self) -> bool {
@@ -1190,17 +845,14 @@ impl WindowMruUi {
 
     pub fn advance_animations(&mut self) {
         match &mut self.state {
-            UiState::Open(inner) => inner.advance_animations(),
             UiState::Closing { inner, anim } => {
                 if anim.is_done() {
                     self.state = UiState::Closed {
                         previous_scope: inner.wmru.scope,
                     };
-                    return;
                 }
-                inner.advance_animations();
             }
-            UiState::Closed { .. } => {}
+            UiState::Open(_) | UiState::Closed { .. } => {}
         }
     }
 
@@ -1236,114 +888,16 @@ impl WindowMruUi {
     }
 }
 
-fn compute_view_offset(cur_x: f64, working_width: f64, new_col_x: f64, new_col_width: f64) -> f64 {
-    let new_x = new_col_x;
-    let new_right_x = new_col_x + new_col_width;
-
-    // If the column is already fully visible, leave the view as is.
-    if cur_x <= new_x && new_right_x <= cur_x + working_width {
-        return -(new_col_x - cur_x);
-    }
-
-    // Otherwise, prefer the alignment that results in less motion from the current position.
-    let dist_to_left = (cur_x - new_x).abs();
-    let dist_to_right = ((cur_x + working_width) - new_right_x).abs();
-    if dist_to_left <= dist_to_right {
-        0.
-    } else {
-        -(working_width - new_col_width)
-    }
-}
-
 impl Inner {
-    fn update_config(&mut self) {
-        self.freeze_view = false;
-
-        let config = self.config.borrow().recent_windows.previews;
-        for thumbnail in &mut self.wmru.thumbnails {
-            thumbnail.config = config;
-        }
-    }
-
     fn are_animations_ongoing(&self) -> bool {
         self.clock.now_unadjusted() < self.open_at
-            || self.view_pos.are_animations_ongoing()
-            || self.wmru.are_animations_ongoing()
-    }
-
-    fn advance_animations(&mut self) {
-        self.view_pos.advance_animations();
-        self.wmru.advance_animations();
-
-        if !self.freeze_view {
-            let new_view_pos = self.compute_view_pos();
-            let delta = new_view_pos - self.view_pos.target();
-            let pixel = 1. / self.output.current_scale().fractional_scale();
-            if delta.abs() > pixel {
-                self.animate_view_pos_from(-delta);
-            }
-            self.view_pos.offset(delta);
-        }
     }
 
     fn is_fully_open(&self) -> bool {
         self.open_at <= self.clock.now_unadjusted()
     }
 
-    fn animate_view_pos_from(&mut self, from: f64) {
-        let config = self.config.borrow().animations.window_movement.0;
-        self.view_pos
-            .animate_from_with_config(from, config, self.clock.clone());
-    }
-
-    fn compute_view_pos(&self) -> f64 {
-        let Some(current_id) = self.wmru.current_id else {
-            return 0.;
-        };
-
-        let output_size = output_size(&self.output);
-
-        let working_x = STRUT + GAP;
-        let working_width = (output_size.w - working_x * 2.).max(0.);
-
-        let mut current_geo = Rectangle::default();
-        let mut strip_width = 0.;
-        for (thumbnail, geo) in self.thumbnails() {
-            if thumbnail.id == current_id {
-                current_geo = geo;
-            }
-            strip_width = geo.loc.x + geo.size.w;
-
-            // If we found current_geo, and the strip width is already bigger than the working
-            // width, no need to compute further.
-            if current_geo.size.w != 0. && strip_width > working_width {
-                break;
-            }
-        }
-
-        // If the whole strip fits on screen, center it.
-        if strip_width <= working_width {
-            return -(output_size.w - strip_width) / 2.;
-        }
-
-        compute_view_offset(
-            self.view_pos.target() + working_x,
-            working_width,
-            current_geo.loc.x,
-            current_geo.size.w,
-        ) + current_geo.loc.x
-            - working_x
-    }
-
     fn update_window(&mut self, layout: &Layout<Mapped>, id: MappedId) {
-        let output_size = output_size(&self.output);
-        let scale = self.output.current_scale().fractional_scale();
-
-        // If the updated window is to the left of the currently selected one, we need to offset
-        // the view position to compensate for the change in size.
-        let left = self.wmru.thumbnail_left_of_current(id);
-        let prev_size = left.map(|thumbnail| thumbnail.preview_size(output_size, scale));
-
         let Some(thumbnail) = self.wmru.thumbnails.iter_mut().find(|t| t.id == id) else {
             return;
         };
@@ -1354,200 +908,46 @@ impl Inner {
         };
 
         thumbnail.update_window(mapped);
-
-        if let Some(prev) = prev_size {
-            let new = thumbnail.preview_size(output_size, scale);
-            let delta = new.w - prev.w;
-            self.view_pos.offset(delta);
-        }
     }
 
     fn remove_window(&mut self, id: MappedId) -> Option<Thumbnail> {
         let idx = self.wmru.idx_of(id)?;
-
-        let last_visible = self.wmru.thumbnails().next_back();
-        let removing_last_visible = last_visible.is_some_and(|t| t.id == id);
-
-        // When removing the last visible thumbnail, nothing needs to be animated.
-        // - If it's not currently selected, then it can't cause changes to view position.
-        // - If it's currently selected, then the first step in removal (focusing the next window)
-        //   will wrap back to the start, and no animations should happen.
-        if !removing_last_visible {
-            let output_size = output_size(&self.output);
-            let scale = self.output.current_scale().fractional_scale();
-            let round = move |logical: f64| round_logical_in_physical(scale, logical);
-
-            let padding = self.config.borrow().recent_windows.highlight.padding;
-            let padding = round(padding) + round(BORDER);
-            let gap = padding + round(GAP) + padding;
-
-            let prev_size = self.wmru.thumbnails[idx].preview_size(output_size, scale);
-            let delta = prev_size.w + gap;
-
-            let config = self.config.borrow().animations.window_movement.0;
-
-            // If the removed window is to the left of the currently selected one, we need to offset
-            // the view position to compensate for the change.
-            if self.wmru.thumbnail_left_of_current(id).is_some() {
-                self.view_pos.offset(-delta);
-
-                // And animate movement of windows left of it.
-                for thumbnail in self.wmru.thumbnails_mut().take_while(|t| t.id != id) {
-                    thumbnail.animate_move_from_with_config(-delta, config);
-                }
-            } else {
-                // Otherwise, animate movement of windows right of it.
-                for thumbnail in self.wmru.thumbnails_mut().rev().take_while(|t| t.id != id) {
-                    thumbnail.animate_move_from_with_config(delta, config);
-                }
-            }
-        }
-
         self.wmru.remove_by_idx(idx)
     }
 
-    fn set_scope(&mut self, scope: MruScope) {
-        let was_empty = self.wmru.current_id.is_none();
-        if let Some(old_scope) = self.wmru.set_scope(scope) {
-            self.animate_scope_filter_change(was_empty, old_scope, None);
-        }
-    }
+    fn places(&self) -> Places {
+        let current = self.wmru.current_id;
+        let chosen = self.wmru.thumbnails().position(|t| Some(t.id) == current);
+        let count = self.wmru.thumbnails().count();
+        let mut places = panel::arrange(count, chosen.unwrap_or(0), output_size(&self.output));
 
-    fn set_filter(&mut self, filter: MruFilter) {
-        let was_empty = self.wmru.current_id.is_none();
-        if let Some(old_filter) = self.wmru.set_filter(filter) {
-            let old_filter = Some(old_filter.as_deref());
-            self.animate_scope_filter_change(was_empty, self.wmru.scope, old_filter);
-        }
-    }
-
-    fn animate_scope_filter_change(
-        &mut self,
-        was_empty: bool,
-        old_scope: MruScope,
-        old_filter: Option<Option<&str>>,
-    ) {
-        let Some(id) = self.wmru.current_id else {
-            // If there's no current_id then the new filter caused all windows to disappear, so
-            // there's nothing to animate.
-            return;
+        // Whole pixels.
+        let scale = self.output.current_scale().fractional_scale();
+        let round = |point: Point<f64, Logical>| {
+            let point = point.to_physical_precise_round::<_, i32>(scale);
+            point.to_f64().to_logical(scale)
         };
-        let idx = self.wmru.idx_of(id).unwrap();
-
-        // Animate opening for newly appeared thumbnails.
-        let config = self.config.borrow().animations.window_open.anim;
-        let old_filter = old_filter.unwrap_or(self.wmru.app_id_filter.as_deref());
-        let matches_old = match_filter(old_scope, old_filter);
-        let matches_new = match_filter(self.wmru.scope, self.wmru.app_id_filter.as_deref());
-        for thumbnail in &mut self.wmru.thumbnails {
-            if matches_new(thumbnail) && !matches_old(thumbnail) {
-                thumbnail.animate_open_with_config(config);
-            }
+        places.panel.loc = round(places.panel.loc);
+        for item in &mut places.items {
+            item.loc = round(item.loc);
         }
-
-        if was_empty {
-            self.view_pos = ViewPos::Static(self.compute_view_pos());
-            return;
-        }
-
-        let output_size = output_size(&self.output);
-        let scale = self.output.current_scale().fractional_scale();
-        let round = move |logical: f64| round_logical_in_physical(scale, logical);
-
-        let padding = self.config.borrow().recent_windows.highlight.padding;
-        let padding = round(padding) + round(BORDER);
-        let gap = padding + round(GAP) + padding;
-
-        let config = self.config.borrow().animations.window_movement.0;
-
-        let mut delta = 0.;
-        for t in &mut self.wmru.thumbnails[idx + 1..] {
-            match (matches_old(t), matches_new(t)) {
-                (true, true) => t.animate_move_from_with_config(delta, config),
-                (true, false) => delta += t.preview_size(output_size, scale).w + gap,
-                (false, true) => delta -= t.preview_size(output_size, scale).w + gap,
-                (false, false) => (),
-            }
-        }
-
-        let mut delta = 0.;
-        for t in self.wmru.thumbnails[..idx].iter_mut().rev() {
-            match (matches_old(t), matches_new(t)) {
-                (true, true) => t.animate_move_from_with_config(-delta, config),
-                (true, false) => delta += t.preview_size(output_size, scale).w + gap,
-                (false, true) => delta -= t.preview_size(output_size, scale).w + gap,
-                (false, false) => (),
-            }
-        }
-
-        self.view_pos.offset(-delta);
+        places
     }
 
-    fn thumbnails(&self) -> impl Iterator<Item = (&Thumbnail, Rectangle<f64, Logical>)> {
-        let output_size = output_size(&self.output);
-        let scale = self.output.current_scale().fractional_scale();
-        let round = move |logical: f64| round_logical_in_physical(scale, logical);
-
-        let padding = self.config.borrow().recent_windows.highlight.padding;
-        let padding = round(padding) + round(BORDER);
-        let gap = padding + round(GAP) + padding;
-
-        let mut x = 0.;
-        self.wmru.thumbnails().map(move |thumbnail| {
-            let size = thumbnail.preview_size(output_size, scale);
-            let y = round((output_size.h - size.h) / 2.);
-
-            let loc = Point::new(x, y);
-            x += size.w + gap;
-
-            let geo = Rectangle::new(loc, size);
-            (thumbnail, geo)
-        })
+    fn items(&self) -> impl Iterator<Item = (&Thumbnail, Rectangle<f64, Logical>)> {
+        let places = self.places();
+        self.wmru.thumbnails().skip(places.first).zip(places.items)
     }
 
-    fn thumbnails_in_view_static(
-        &self,
-    ) -> impl Iterator<Item = (&Thumbnail, Rectangle<f64, Logical>)> {
-        let output_size = output_size(&self.output);
+    /// Porcelain: gets the panel ready to be drawn. Returns where it is.
+    fn update_panel(&self) -> Rectangle<f64, Logical> {
+        let config = self.config.borrow();
         let scale = self.output.current_scale().fractional_scale();
-        let round = |logical: f64| round_logical_in_physical(scale, logical);
-
-        let view_pos = round(self.view_pos.current());
-
-        let leftmost = view_pos;
-        let rightmost = view_pos + output_size.w;
-
-        self.thumbnails()
-            .skip_while(move |(_, geo)| geo.loc.x + geo.size.w <= leftmost)
-            .map_while(move |(thumbnail, mut geo)| {
-                if rightmost <= geo.loc.x {
-                    return None;
-                }
-
-                geo.loc.x -= view_pos;
-                Some((thumbnail, geo))
-            })
-    }
-
-    fn thumbnails_in_view_render(
-        &self,
-    ) -> impl Iterator<Item = (&Thumbnail, Rectangle<f64, Logical>)> {
-        let output_size = output_size(&self.output);
-        let scale = self.output.current_scale().fractional_scale();
-        let round = move |logical: f64| round_logical_in_physical(scale, logical);
-
-        let view_pos = round(self.view_pos.current());
-
-        self.thumbnails().filter_map(move |(thumbnail, mut geo)| {
-            geo.loc.x -= view_pos;
-            geo.loc.x += round(thumbnail.render_offset());
-
-            if geo.loc.x + geo.size.w < 0. || output_size.w < geo.loc.x {
-                return None;
-            }
-
-            Some((thumbnail, geo))
-        })
+        let panel = self.places().panel;
+        self.panel
+            .borrow_mut()
+            .update(panel.size, scale, config.porcelain, config.blur);
+        panel
     }
 
     fn render<R: NiriRenderer>(
@@ -1556,100 +956,50 @@ impl Inner {
         mut ctx: RenderCtx<R>,
         push: &mut dyn FnMut(WindowMruUiRenderElement<R>),
     ) {
-        let output_size = output_size(&self.output);
         let scale = self.output.current_scale().fractional_scale();
+        let look = self.config.borrow().porcelain;
+        let panel = self.panel.borrow();
 
-        let panel_texture =
-            self.scope_panel
-                .borrow_mut()
-                .get(ctx.as_gles().renderer, scale, self.wmru.scope);
-        if let Some(texture) = panel_texture {
-            let padding = round_logical_in_physical(scale, f64::from(PANEL_PADDING));
-
-            let size = texture.logical_size();
-            let location = Point::new((output_size.w - size.w) / 2., padding * 2.);
-            let elem = PrimaryGpuTextureRenderElement(TextureRenderElement::from_texture_buffer(
-                texture.clone(),
-                location,
-                1.,
-                None,
-                None,
-                Kind::Unspecified,
-            ));
-            push(WindowMruUiRenderElement::TextureElement(elem));
-        }
-
-        let current_id = self.wmru.current_id;
-
-        let bob_y = baba_is_float_offset(self.clock.now(), output_size.h);
-        let bob_y = round_logical_in_physical(scale, bob_y);
-
-        let config = self.config.borrow();
-
-        for (thumbnail, geo) in self.thumbnails_in_view_render() {
+        for (thumbnail, item) in self.items() {
             let id = thumbnail.id;
             let Some((_, mapped)) = niri.layout.windows().find(|(_, m)| m.id() == id) else {
                 error!("window in the MRU must be present in the layout");
                 continue;
             };
 
-            let config = &config.recent_windows;
-
-            let is_active = Some(id) == current_id;
-            thumbnail.render(ctx.r(), config, mapped, geo, scale, is_active, bob_y, push);
+            thumbnail.render(ctx.r(), mapped, item.loc, scale, look, push);
+            if self.wmru.current_id == Some(id) {
+                push(panel.chosen(item.loc).into());
+            }
         }
+        panel.render(self.places().panel.loc, push);
     }
 
     fn thumbnail_under(&self, pos: Point<f64, Logical>) -> Option<MappedId> {
-        let scale = self.output.current_scale().fractional_scale();
-        let round = move |logical: f64| round_logical_in_physical(scale, logical);
-        let padding = self.config.borrow().recent_windows.highlight.padding;
-        let padding = round(padding) + round(BORDER);
-        let padding = Point::new(padding, padding);
-        let title_gap = round(TITLE_GAP);
-
-        for (thumbnail, mut geo) in self.thumbnails_in_view_static() {
-            geo.loc -= padding;
-            geo.size += padding.to_size().upscale(2.);
-
-            // It doesn't really matter all that much if the title texture is stale here, and it
-            // would be annoying to thread the rendering into this function. The texture might be
-            // one frame stale or so.
-            if let Some(texture) = thumbnail.title_texture.borrow().get_stale() {
-                let title_size = texture.logical_size();
-                geo.size.h += title_gap + title_size.h;
-                // Subtract half the padding so it looks more balanced visually.
-                geo.size.h -= round(padding.y / 2.);
-            }
-
-            if geo.contains(pos) {
-                return Some(thumbnail.id);
-            }
-        }
-
-        None
+        self.items()
+            .find(|(_, item)| item.contains(pos))
+            .map(|(thumbnail, _)| thumbnail.id)
     }
 }
 
 impl TitleTexture {
-    fn get(&mut self, renderer: &mut GlesRenderer, title: &str, scale: f64) -> Option<MruTexture> {
-        if self.title != title || self.scale != scale {
+    fn get(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        title: &str,
+        scale: f64,
+        color: Color,
+    ) -> Option<MruTexture> {
+        if self.title != title || self.scale != scale || self.color != color {
             self.texture = None;
             self.title = title.to_owned();
             self.scale = scale;
+            self.color = color;
         }
 
         self.texture
-            .get_or_insert_with(|| generate_title_texture(renderer, title, scale).ok())
+            .get_or_insert_with(|| generate_title_texture(renderer, title, scale, color).ok())
             .clone()
-    }
-
-    fn get_stale(&self) -> Option<&MruTexture> {
-        if let Some(Some(texture)) = &self.texture {
-            Some(texture)
-        } else {
-            None
-        }
     }
 }
 
@@ -1657,10 +1007,11 @@ fn generate_title_texture(
     renderer: &mut GlesRenderer,
     title: &str,
     scale: f64,
+    color: Color,
 ) -> anyhow::Result<MruTexture> {
     let _span = tracy_client::span!("mru::generate_title_texture");
 
-    let mut font = FontDescription::from_string(FONT);
+    let mut font = panel::title_font();
     font.set_absolute_size(to_physical_precise_round(scale, font.size()));
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
@@ -1672,6 +1023,7 @@ fn generate_title_texture(
     layout.set_single_paragraph_mode(true);
     layout.set_font_description(Some(&font));
     layout.set_text(title);
+    panel::shorten(&layout, scale);
 
     let (width, height) = layout.pixel_size();
     ensure!(width > 0 && height > 0);
@@ -1682,7 +1034,8 @@ fn generate_title_texture(
 
     let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
     let cr = cairo::Context::new(&surface)?;
-    cr.set_source_rgb(1., 1., 1.);
+    let [r, g, b, a] = color.to_array_unpremul();
+    cr.set_source_rgba(r.into(), g.into(), b.into(), a.into());
     pangocairo::functions::show_layout(&cr, &layout);
 
     drop(cr);
@@ -1701,129 +1054,6 @@ fn generate_title_texture(
     Ok(buffer)
 }
 
-impl ScopePanel {
-    fn get(
-        &mut self,
-        renderer: &mut GlesRenderer,
-        scale: f64,
-        scope: MruScope,
-    ) -> Option<MruTexture> {
-        if self.scale != scale {
-            self.textures = None;
-            self.scale = scale;
-        }
-
-        self.textures
-            .get_or_insert_with(|| generate_scope_panels(renderer, scale).ok())
-            .as_ref()
-            .map(|x| x[scope as usize].clone())
-    }
-}
-
-fn generate_scope_panels(
-    renderer: &mut GlesRenderer,
-    scale: f64,
-) -> anyhow::Result<[MruTexture; 3]> {
-    fn make_panel_text(idx: usize) -> String {
-        let span_unselected = "<span fgcolor='#999999'>";
-        let span_end = "</span>";
-        let span_shortcut = "<span face='mono' bgcolor='#2C2C2C' letter_spacing='5000'><b>";
-        let span_shortcut_end = "</b></span>";
-
-        // Starts with a zero-width space to make letter_spacing work on the left.
-        let mut buf =
-            format!("\u{200B}{span_unselected}{span_shortcut}S{span_shortcut_end}cope:{span_end}");
-
-        for scope in SCOPE_CYCLE {
-            buf.push_str("  ");
-            if scope as usize != idx {
-                buf.push_str(span_unselected);
-            }
-            let text = match scope {
-                MruScope::All => format!("{span_shortcut}A{span_shortcut_end}ll"),
-                MruScope::Output => format!("{span_shortcut}O{span_shortcut_end}utput"),
-                MruScope::Workspace => format!("{span_shortcut}W{span_shortcut_end}orkspace"),
-            };
-            buf.push_str(&text);
-            if scope as usize != idx {
-                buf.push_str(span_end);
-            }
-        }
-
-        buf
-    }
-
-    // Can't wait for array::try_map()
-    Ok([
-        render_panel(renderer, scale, &make_panel_text(0))?,
-        render_panel(renderer, scale, &make_panel_text(1))?,
-        render_panel(renderer, scale, &make_panel_text(2))?,
-    ])
-}
-
-fn render_panel(renderer: &mut GlesRenderer, scale: f64, text: &str) -> anyhow::Result<MruTexture> {
-    let _span = tracy_client::span!("mru::render_panel");
-
-    let mut font = FontDescription::from_string(FONT);
-    font.set_absolute_size(to_physical_precise_round(scale, font.size()));
-
-    let padding: i32 = to_physical_precise_round(scale, PANEL_PADDING);
-    // Keep the border width even to avoid blurry edges.
-    // Render to a dummy surface to determine the size.
-    let surface = ImageSurface::create(cairo::Format::ARgb32, 0, 0)?;
-    let cr = cairo::Context::new(&surface)?;
-    let layout = pangocairo::functions::create_layout(&cr);
-    layout.context().set_round_glyph_positions(false);
-    layout.set_font_description(Some(&font));
-    layout.set_markup(text);
-    let (mut width, mut height) = layout.pixel_size();
-
-    width += padding * 2;
-    height += padding * 2;
-
-    let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
-    let cr = cairo::Context::new(&surface)?;
-    cr.set_source_rgb(0.1, 0.1, 0.1);
-    cr.paint()?;
-
-    let padding = f64::from(padding);
-
-    cr.move_to(padding, padding);
-
-    let layout = pangocairo::functions::create_layout(&cr);
-    layout.context().set_round_glyph_positions(false);
-    layout.set_font_description(Some(&font));
-    layout.set_markup(text);
-
-    cr.set_source_rgb(1., 1., 1.);
-    pangocairo::functions::show_layout(&cr, &layout);
-
-    cr.move_to(0., 0.);
-    cr.line_to(width.into(), 0.);
-    cr.line_to(width.into(), height.into());
-    cr.line_to(0., height.into());
-    cr.line_to(0., 0.);
-    cr.set_source_rgb(0.5, 0.5, 0.5);
-    cr.set_line_width((f64::from(PANEL_BORDER) / 2. * scale).round() * 2.);
-    cr.stroke()?;
-
-    drop(cr);
-    let data = surface.take_data().unwrap();
-    let buffer = TextureBuffer::from_memory(
-        renderer,
-        &data,
-        Fourcc::Argb8888,
-        (width, height),
-        false,
-        scale,
-        Transform::Normal,
-        Vec::new(),
-    )?;
-
-    Ok(buffer)
-}
-
-/// Returns key bindings available when the MRU UI is open.
 fn make_preset_opened_binds() -> Vec<Bind> {
     let mut rv = Vec::new();
 
@@ -1846,10 +1076,6 @@ fn make_preset_opened_binds() -> Vec<Bind> {
     push(Keysym::Escape, Action::MruCancel);
     push(Keysym::Return, Action::MruConfirm);
     push(Keysym::space, Action::MruConfirm);
-    push(Keysym::a, Action::MruSetScope(MruScope::All));
-    push(Keysym::o, Action::MruSetScope(MruScope::Output));
-    push(Keysym::w, Action::MruSetScope(MruScope::Workspace));
-    push(Keysym::s, Action::MruCycleScope);
 
     // Leave these in since they are the most expected and generally uncontroversial keys, so that
     // they work even if these actions are absent from the normal binds.

@@ -1622,6 +1622,99 @@ pub mod file {
     pub const DROP_HEIGHT: f64 = 120.0;
 }
 
+pub mod switcher {
+    //! Alt+Tab: every open window as a small picture on one glass panel (radius.card) in the middle of the screen. The
+    //! chosen one lies on color.selection.
+
+    /// One window: its width, its corners, and the space around what is in it. Its app's tile (app-tile.small-size) and
+    /// title stand above its picture.
+    pub const ITEM_WIDTH: f64 = 228.0;
+    /// One window: its width, its corners, and the space around what is in it. Its app's tile (app-tile.small-size) and
+    /// title stand above its picture.
+    pub const ITEM_RADIUS: f64 = 12.0;
+    /// One window: its width, its corners, and the space around what is in it. Its app's tile (app-tile.small-size) and
+    /// title stand above its picture.
+    pub const ITEM_PADDING: f64 = 9.0;
+    /// One window: its width, its corners, and the space around what is in it. Its app's tile (app-tile.small-size) and
+    /// title stand above its picture.
+    pub const TITLE: f64 = 13.0;
+    /// Its picture: the height, and the corners.
+    pub const PICTURE_HEIGHT: f64 = 132.0;
+    /// Its picture: the height, and the corners.
+    pub const PICTURE_RADIUS: f64 = 9.0;
+}
+
+pub mod login {
+    //! The login screen: the wallpaper with its logo in full view, the time at the top, the name and the password field at the
+    //! bottom.
+
+    /// The time: its size and weight, and the space above it. The day below it.
+    pub const CLOCK: f64 = 66.0;
+    /// The time: its size and weight, and the space above it. The day below it.
+    pub const CLOCK_WEIGHT: usize = 400;
+    /// The time: its size and weight, and the space above it. The day below it.
+    pub const CLOCK_TOP: f64 = 24.0;
+    /// The time: its size and weight, and the space above it. The day below it.
+    pub const DAY: f64 = 19.0;
+    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
+    pub const NAME: f64 = 19.0;
+    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
+    pub const GAP: f64 = 12.0;
+    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
+    pub const SAY_HEIGHT: f64 = 18.0;
+    /// The password field.
+    pub const FIELD_WIDTH: f64 = 258.0;
+    /// The password field.
+    pub const FIELD_HEIGHT: f64 = 36.0;
+    /// The round button in it.
+    pub const GO: f64 = 28.0;
+    /// The pill in the bottom right corner (language, sleep, restart, turn off): its height, and its distance from the edges.
+    pub const CORNER_HEIGHT: f64 = 36.0;
+    /// The pill in the bottom right corner (language, sleep, restart, turn off): its height, and its distance from the edges.
+    pub const CORNER_INSET: f64 = 18.0;
+    /// It fades in over the start-up dots, and away over the desktop.
+    pub const FADE_IN_TIME_MS: u32 = 300;
+    /// It fades in over the start-up dots, and away over the desktop.
+    pub const FADE_OUT_TIME_MS: u32 = 400;
+}
+
+pub mod desk {
+    //! Files and folders on the desktop: columns from the top left, under the windows.
+
+    /// One file: its width and height, and the space between two. The space above the first and left of it.
+    pub const ITEM_WIDTH: f64 = 96.0;
+    /// One file: its width and height, and the space between two. The space above the first and left of it.
+    pub const ITEM_HEIGHT: f64 = 102.0;
+    /// One file: its width and height, and the space between two. The space above the first and left of it.
+    pub const GAP: f64 = 6.0;
+    /// One file: its width and height, and the space between two. The space above the first and left of it.
+    pub const TOP: f64 = 42.0;
+    /// One file: its width and height, and the space between two. The space above the first and left of it.
+    pub const LEFT: f64 = 12.0;
+    /// The space the dock needs below them.
+    pub const BOTTOM: f64 = 84.0;
+    /// Its icon, and the space around and below the icon.
+    pub const ICON: f64 = 36.0;
+    /// Its icon, and the space around and below the icon.
+    pub const PADDING: f64 = 12.0;
+    /// Its icon, and the space around and below the icon.
+    pub const ICON_GAP: f64 = 9.0;
+    /// Its name: up to two lines this high. A soft halo keeps the words readable on any wallpaper.
+    pub const NAME: f64 = 12.0;
+    /// Its name: up to two lines this high. A soft halo keeps the words readable on any wallpaper.
+    pub const LINE: f64 = 16.0;
+    /// Its name: up to two lines this high. A soft halo keeps the words readable on any wallpaper.
+    pub const HALO_RADIUS: f64 = 6.0;
+    /// How strong the halo is, and the box drawn with the mouse: its corners, its face and its line.
+    pub const HALO_STRENGTH: f64 = 0.85;
+    /// How strong the halo is, and the box drawn with the mouse: its corners, its face and its line.
+    pub const BOX_RADIUS: f64 = 6.0;
+    /// How strong the halo is, and the box drawn with the mouse: its corners, its face and its line.
+    pub const BOX_STRENGTH: f64 = 0.4;
+    /// How strong the halo is, and the box drawn with the mouse: its corners, its face and its line.
+    pub const BOX_LINE_STRENGTH: f64 = 0.45;
+}
+
 pub mod loading {
     //! Everything that waits. It only runs while it can be seen.
 
