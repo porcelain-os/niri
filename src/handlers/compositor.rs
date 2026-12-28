@@ -237,6 +237,9 @@ impl CompositorHandler for State {
                         error!("layout is missing the window that we just added");
                     }
 
+                    // Porcelain: a new window is there to be used.
+                    self.niri.layout.close_overview();
+
                     if let Some(output) = output {
                         self.niri.layout.start_open_animation_for_window(&window);
 

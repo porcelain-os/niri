@@ -2882,30 +2882,17 @@ impl State {
 
             let is_overview_open = self.niri.layout.is_overview_open();
 
-            if is_overview_open && !pointer.is_grabbed() && button == Some(MouseButton::Right) {
-                if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
-                    let ws_id = ws.id();
-                    let ws_idx = self.niri.layout.find_workspace_by_id(ws_id).unwrap().0;
+            // Porcelain: a click in the overview chooses a window, and does nothing else with it.
+            if is_overview_open && !pointer.is_grabbed() {
+                if let Some(mapped) = self.niri.window_under_cursor() {
+                    let window = mapped.window.clone();
+                    if button == Some(MouseButton::Left) {
+                        self.niri.layout.activate_window(&window);
 
-                    self.niri.layout.focus_output(&output);
-
-                    let location = pointer.current_location();
-                    let start_data = PointerGrabStartData {
-                        focus: None,
-                        button: button_code,
-                        location,
-                    };
-                    self.niri
-                        .layout
-                        .view_offset_gesture_begin(&output, Some(ws_idx), false);
-                    let grab = SpatialMovementGrab::new(start_data, output, ws_id, true);
-                    pointer.set_grab(self, grab, serial, Focus::Clear);
-                    self.niri
-                        .cursor_manager
-                        .set_cursor_image(CursorImageStatus::Named(CursorIcon::AllScroll));
-
-                    // FIXME: granular.
-                    self.niri.queue_redraw_all();
+                        // FIXME: granular.
+                        self.niri.queue_redraw_all();
+                    }
+                    self.niri.suppressed_buttons.insert(button_code);
                     return;
                 }
             }
@@ -3367,68 +3354,39 @@ impl State {
             if should_handle_in_overview && modifiers.is_empty() {
                 let mut redraw = false;
 
+                // Porcelain: the desktops sit side by side, and there is nothing to scroll in them.
                 let action = self
                     .niri
                     .overview_scroll_swipe_gesture
                     .update(horizontal, vertical);
                 let is_vertical = self.niri.overview_scroll_swipe_gesture.is_vertical();
 
+                if is_vertical {
+                    return;
+                }
                 if action.end() {
-                    if is_vertical {
-                        redraw |= self
-                            .niri
-                            .layout
-                            .workspace_switch_gesture_end(Some(true))
-                            .is_some();
-                    } else {
-                        redraw |= self
-                            .niri
-                            .layout
-                            .view_offset_gesture_end(Some(true))
-                            .is_some();
-                    }
+                    redraw |= self
+                        .niri
+                        .layout
+                        .workspace_switch_gesture_end(Some(true))
+                        .is_some();
                 } else {
                     // Maybe begin, then update.
-                    if is_vertical {
-                        if action.begin() {
-                            if let Some(output) = self.niri.output_under_cursor() {
-                                self.niri
-                                    .layout
-                                    .workspace_switch_gesture_begin(&output, true);
-                                redraw = true;
-                            }
-                        }
-
-                        let res = self
-                            .niri
-                            .layout
-                            .workspace_switch_gesture_update(vertical, timestamp, true);
-                        if let Some(Some(_)) = res {
+                    if action.begin() {
+                        if let Some(output) = self.niri.output_under_cursor() {
+                            self.niri
+                                .layout
+                                .workspace_switch_gesture_begin(&output, true);
                             redraw = true;
                         }
-                    } else {
-                        if action.begin() {
-                            if let Some((output, ws)) = self.niri.workspace_under_cursor(true) {
-                                let ws_id = ws.id();
-                                let ws_idx =
-                                    self.niri.layout.find_workspace_by_id(ws_id).unwrap().0;
+                    }
 
-                                self.niri.layout.view_offset_gesture_begin(
-                                    &output,
-                                    Some(ws_idx),
-                                    true,
-                                );
-                                redraw = true;
-                            }
-                        }
-
-                        let res = self
-                            .niri
-                            .layout
-                            .view_offset_gesture_update(horizontal, timestamp, true);
-                        if let Some(Some(_)) = res {
-                            redraw = true;
-                        }
+                    let res = self
+                        .niri
+                        .layout
+                        .workspace_switch_gesture_update(horizontal, timestamp, true);
+                    if let Some(Some(_)) = res {
+                        redraw = true;
                     }
                 }
 
@@ -3439,20 +3397,14 @@ impl State {
                 return;
             } else {
                 let mut redraw = false;
-                if self.niri.overview_scroll_swipe_gesture.reset() {
-                    if self.niri.overview_scroll_swipe_gesture.is_vertical() {
-                        redraw |= self
-                            .niri
-                            .layout
-                            .workspace_switch_gesture_end(Some(true))
-                            .is_some();
-                    } else {
-                        redraw |= self
-                            .niri
-                            .layout
-                            .view_offset_gesture_end(Some(true))
-                            .is_some();
-                    }
+                if self.niri.overview_scroll_swipe_gesture.reset()
+                    && !self.niri.overview_scroll_swipe_gesture.is_vertical()
+                {
+                    redraw |= self
+                        .niri
+                        .layout
+                        .workspace_switch_gesture_end(Some(true))
+                        .is_some();
                 }
                 if redraw {
                     self.niri.queue_redraw_all();
@@ -3722,17 +3674,6 @@ impl State {
                             }
                         }
                     } else if let Some((window, _)) = under.window {
-                        if let Some(output) = is_overview_open.then_some(under.output).flatten() {
-                            let mut workspaces = self.niri.layout.workspaces();
-                            if let Some(ws_idx) = workspaces.find_map(|(_, ws_idx, ws)| {
-                                ws.windows().any(|w| w.window == window).then_some(ws_idx)
-                            }) {
-                                drop(workspaces);
-                                self.niri.layout.focus_output(&output);
-                                self.niri.layout.toggle_overview_to_workspace(ws_idx);
-                            }
-                        }
-
                         self.niri.layout.activate_window(&window);
 
                         // FIXME: granular.
@@ -4712,10 +4653,9 @@ fn hardcoded_overview_bind(raw: Keysym, mods: ModifiersState) -> Option<Bind> {
             repeat = false;
             Action::ToggleOverview
         }
-        Keysym::Left => Action::FocusColumnLeft,
-        Keysym::Right => Action::FocusColumnRight,
-        Keysym::Up => Action::FocusWindowOrWorkspaceUp,
-        Keysym::Down => Action::FocusWindowOrWorkspaceDown,
+        // Porcelain: the desktops sit side by side.
+        Keysym::Left => Action::FocusWorkspaceUp,
+        Keysym::Right => Action::FocusWorkspaceDown,
         _ => {
             return None;
         }
