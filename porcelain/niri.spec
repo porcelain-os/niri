@@ -122,6 +122,9 @@ install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/n
 %{zsh_completions_dir}/_niri
 
 %changelog
+* Wed Dec 30 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-21.porcelain
+- A new window opens a title bar further down and to the right if another one is already there
+
 * Tue Dec 29 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-20.porcelain
 - Glass never shows the shadows of what is behind it
 - All windows side by side keep room for the top bar and the dock, and the one under the mouse has a ring
