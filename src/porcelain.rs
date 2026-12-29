@@ -38,16 +38,20 @@ fn parse(text: &str) -> serde_json::Result<niri_config::Porcelain> {
         #[serde(default)]
         appearance: niri_ipc::Porcelain,
     }
-    let niri_ipc::Porcelain {
-        dark_mode,
-        reduce_transparency,
-        reduce_motion,
-    } = serde_json::from_str::<Settings>(text)?.appearance;
-    Ok(niri_config::Porcelain {
-        dark_mode,
-        reduce_transparency,
-        reduce_motion,
-    })
+    Ok(appearance(
+        serde_json::from_str::<Settings>(text)?.appearance,
+    ))
+}
+
+/// The appearance as the settings and IPC have it. An accent that isn't a color is none.
+pub fn appearance(settings: niri_ipc::Porcelain) -> niri_config::Porcelain {
+    let accent = settings.accent.as_deref();
+    niri_config::Porcelain {
+        dark_mode: settings.dark_mode,
+        reduce_transparency: settings.reduce_transparency,
+        reduce_motion: settings.reduce_motion,
+        accent: accent.and_then(niri_config::porcelain::theme::Accent::parse),
+    }
 }
 
 #[cfg(test)]
@@ -60,6 +64,16 @@ mod tests {
         let porcelain = parse(text).unwrap();
         assert!(porcelain.dark_mode);
         assert!(!porcelain.reduce_transparency && !porcelain.reduce_motion);
+        assert_eq!(porcelain.accent, None);
+        let accent = |accent: &str| {
+            let text = format!(r#"{{ "appearance": {{ "accent": "{accent}" }} }}"#);
+            parse(&text)
+                .unwrap()
+                .accent
+                .map(|accent| accent.to_string())
+        };
+        assert_eq!(accent("#C8323C").as_deref(), Some("#C8323C"));
+        assert_eq!(accent("red"), None);
         assert_eq!(parse("{}").unwrap(), niri_config::Porcelain::default());
         assert!(parse("{ \"appearance\"").is_err());
     }

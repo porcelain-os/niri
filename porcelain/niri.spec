@@ -122,6 +122,13 @@ install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/n
 %{zsh_completions_dir}/_niri
 
 %changelog
+* Tue Dec 29 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-20.porcelain
+- Glass never shows the shadows of what is behind it
+- All windows side by side keep room for the top bar and the dock, and the one under the mouse has a ring
+- Alt+Tab is clear glass
+- Window rules can keep a window unseen
+- Title bars follow the user's accent color
+
 * Mon Dec 28 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-19.porcelain
 - Three fingers up spread the windows of the desktop out side by side
 - Alt+Tab shows small pictures of the windows on a glass panel

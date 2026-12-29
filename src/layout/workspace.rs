@@ -3,6 +3,7 @@ use std::iter::zip;
 use std::rc::Rc;
 use std::time::Duration;
 
+use niri_config::porcelain::theme::{bar, dock};
 use niri_config::utils::MergeWith as _;
 use niri_config::{
     CenterFocusedColumn, CornerRadius, OutputName, PresetSize, Workspace as WorkspaceConfig,
@@ -34,6 +35,7 @@ use crate::niri_render_elements;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
+use crate::render_helpers::window_frame::Cover;
 use crate::render_helpers::xray::{Xray, XrayPos};
 use crate::render_helpers::RenderCtx;
 use crate::utils::id::IdCounter;
@@ -377,15 +379,24 @@ impl<W: LayoutElement> Workspace<W> {
         self.scrolling.are_transitions_ongoing() || self.floating.are_transitions_ongoing()
     }
 
-    pub fn update_render_elements(&mut self, is_active: bool, spread: f64) {
+    /// `moved` is a window that is being dragged over this workspace.
+    pub fn update_render_elements(&mut self, is_active: bool, spread: f64, moved: Option<Cover>) {
         self.scrolling
             .update_render_elements(is_active && !self.floating_is_active.get());
+
+        let maximized = self.scrolling.tiles_with_render_positions();
+        let maximized: Vec<_> = maximized
+            .filter(|(_, _, visible)| *visible)
+            .map(|(tile, pos, _)| tile.cover(pos))
+            .collect();
 
         let view_rect = Rectangle::from_size(self.view_size);
         self.floating.update_render_elements(
             is_active && self.floating_is_active.get(),
             view_rect,
             spread,
+            moved,
+            &maximized,
         );
 
         self.shadow.update_render_elements(
@@ -1784,7 +1795,13 @@ impl<W: LayoutElement> Workspace<W> {
         let windows = tiles
             .iter()
             .map(|(tile, pos)| Rectangle::new(*pos, tile.tile_size()));
-        let places = spread(&windows.collect::<Vec<_>>(), self.working_area, progress);
+        // The top bar and the dock come out over a maximized window here, which has their place
+        // otherwise.
+        let mut area = Rectangle::from_size(self.view_size);
+        area.loc.y += bar::HEIGHT;
+        area.size.h -= bar::HEIGHT + dock::HEIGHT + dock::MARGIN;
+        let area = self.working_area.intersection(area).unwrap_or(area);
+        let places = spread(&windows.collect::<Vec<_>>(), area, progress);
         zip(tiles, places).map(|((tile, pos), place)| (tile, pos, place))
     }
 

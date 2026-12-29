@@ -2916,6 +2916,9 @@ dependencies = [
 [[package]]
 name = "porcelain-theme"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "ppv-lite86"

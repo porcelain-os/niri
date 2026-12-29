@@ -26,6 +26,8 @@ pub struct Porcelain {
     pub reduce_transparency: bool,
     /// Replace scaling, sliding and settling with plain fades.
     pub reduce_motion: bool,
+    /// The user's own accent color, instead of Porcelain's.
+    pub accent: Option<theme::Accent>,
 }
 
 #[derive(knuffel::Decode, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -98,12 +100,17 @@ impl BackgroundEffect {
 }
 
 impl Porcelain {
+    /// The colors of the mode, with the user's accent.
+    pub fn palette(&self) -> theme::Palette {
+        theme::Palette::of(self.dark_mode, self.accent)
+    }
+
     /// The desktop's base color to use, from the config's: it follows dark mode if it's
     /// Porcelain's own. It shows before the wallpaper does, so the wrong one would flash at login.
     pub fn background_color(&self, configured: Color) -> Color {
         let light = color(theme::LIGHT.desktop_bottom);
-        if self.dark_mode && configured == light {
-            color(theme::DARK.desktop_bottom)
+        if configured == light {
+            color(self.palette().desktop_bottom)
         } else {
             configured
         }

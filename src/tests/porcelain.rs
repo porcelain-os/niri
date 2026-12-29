@@ -93,6 +93,7 @@ fn appearance_set_through_ipc_survives_config_reloads() {
         dark_mode: true,
         reduce_transparency: false,
         reduce_motion: true,
+        accent: None,
     };
     f.niri_state().set_porcelain(dark);
 

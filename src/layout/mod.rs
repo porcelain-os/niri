@@ -2845,13 +2845,30 @@ impl<W: LayoutElement> Layout<W> {
         false
     }
 
+    /// Porcelain: which window the pointer is over in the overview. Returns whether that is new.
+    pub fn hover_in_overview(&mut self, window: Option<&W::Id>) -> bool {
+        let mut changed = false;
+        if let MonitorSet::Normal { monitors, .. } = &mut self.monitor_set {
+            for monitor in monitors {
+                changed |= monitor.hover_in_overview(window);
+            }
+        }
+        changed
+    }
+
     pub fn update_render_elements(&mut self, output: Option<&Output>) {
         let _span = tracy_client::span!("Layout::update_render_elements");
 
         self.update_render_elements_time = self.clock.now();
 
         let zoom = self.overview_zoom();
+        // Porcelain: the dragged window hides the shadows behind it, too.
+        let mut moved = None;
         if let Some(InteractiveMoveState::Moving(move_)) = &mut self.interactive_move {
+            if zoom == 1. {
+                let cover = move_.tile.cover(move_.tile_render_location(zoom));
+                moved = Some((move_.output.clone(), cover));
+            }
             if output.is_none_or(|output| move_.output == *output) {
                 let pos_within_output = move_.tile_render_location(zoom);
 
@@ -2890,7 +2907,8 @@ impl<W: LayoutElement> Layout<W> {
                     && idx == *active_monitor_idx
                     && !matches!(self.interactive_move, Some(InteractiveMoveState::Moving(_)));
                 mon.set_overview_progress(self.overview_progress.as_ref());
-                mon.update_render_elements(is_active);
+                let moved = moved.as_ref().filter(|(output, _)| mon.output == *output);
+                mon.update_render_elements(is_active, moved.map(|(_, cover)| *cover));
             }
         }
     }

@@ -822,6 +822,69 @@ fn egl_glass_shadow_and_edge_light_fit_the_window_at_any_scale() {
 }
 
 #[test]
+fn egl_glass_shows_no_shadow_of_what_is_behind_it() {
+    let gray = picture(W, H, |_, _| [128, 128, 128]);
+    for dark in [false, true] {
+        // One window alone, then the same with another one half behind it.
+        let alone = {
+            let mut s = Scene::new(dark, &gray, "");
+            s.open();
+            s.settle();
+            s.place(500., 300.);
+            s.settle();
+            s.frame();
+            s.pixels()
+        };
+        let mut s = Scene::new(dark, &gray, "");
+        s.open();
+        s.settle();
+        s.place(200., 150.);
+        s.settle();
+        s.open();
+        s.settle();
+        s.place(500., 300.);
+        s.settle();
+        s.frame();
+        let check = |pixels: &[u8], what: &str| {
+            // Well inside the front window, where the back window ends: its shadow begins at 860.
+            let part = (890, 400, 200, 100);
+            for (a, b) in area(&alone, part).zip(area(pixels, part)) {
+                for i in 0..3 {
+                    let off = i32::from(a[i]) - i32::from(b[i]);
+                    assert!(off.abs() <= 3, "dark: {dark}, {what}: {a:?} {b:?}");
+                }
+            }
+            // Beside both, the back window still has one.
+            let mean = |rect| {
+                let all: Vec<_> = area(pixels, rect).collect();
+                all.iter().map(|c| f64::from(c[0])).sum::<f64>() / all.len() as f64
+            };
+            let under = mean((300, 595, 100, 2));
+            assert!(under < 122., "dark: {dark}, {what}: no shadow: {under}");
+        };
+        check(&s.pixels(), "at rest");
+
+        // Dragged there, only drawing what changes.
+        s.place(600., 420.);
+        s.settle();
+        s.frame();
+        s.drag((-10., -12.), 10, |s| {
+            s.frame();
+        });
+        s.settle();
+        s.frame();
+        check(&s.pixels(), "after a drag");
+        // Now the same, all drawn anew.
+        let partly = s.pixels();
+        s.start_over();
+        s.frame();
+        let anew = s.pixels();
+        let off = |(a, b): (&u8, &u8)| i32::from(*a).abs_diff(i32::from(*b));
+        assert!(partly.iter().zip(&anew).map(off).max() <= Some(4));
+    }
+}
+
+#[test]
 fn egl_glass_does_not_shimmer_while_a_window_moves() {
     for dark in [true, false] {
         // Something like lines of text.

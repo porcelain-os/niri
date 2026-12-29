@@ -151,11 +151,8 @@ const GLOW_STRENGTH: f32 = theme::icon::GLOW_STRENGTH as f32;
 /// A pressed control's glow dims to this fraction.
 const PRESSED_GLOW: f32 = theme::icon::PRESSED_GLOW as f32;
 
-const LIGHT: Palette = Palette::of(&theme::LIGHT);
-const DARK: Palette = Palette::of(&theme::DARK);
-
 impl Palette {
-    const fn of(palette: &theme::Palette) -> Self {
+    fn of(palette: &theme::Palette) -> Self {
         Self {
             text: color(palette.text),
             secondary_text: color(palette.secondary_text),
@@ -172,12 +169,8 @@ pub fn solid_color(config: niri_config::Porcelain) -> Color {
     palette(config).solid
 }
 
-fn palette(config: niri_config::Porcelain) -> &'static Palette {
-    if config.dark_mode {
-        &DARK
-    } else {
-        &LIGHT
-    }
+fn palette(config: niri_config::Porcelain) -> Palette {
+    Palette::of(&config.palette())
 }
 
 /// Returns what a point within the title bar hits.
@@ -1008,7 +1001,7 @@ mod tests {
     fn controls_look_the_same_size() {
         // As in the deck's mockup: minus, square and x are equally wide, and centered.
         for scale in [1., 1.5, 2.] {
-            let color = LIGHT.text;
+            let color = color(theme::LIGHT.text);
             let mut widths = vec![];
             for button in BUTTONS {
                 let mut surface = draw_icon(button, scale, color).unwrap();
@@ -1074,7 +1067,8 @@ mod tests {
             std::fs::write(format!("{dir}/{name}.argb"), bytes).unwrap();
         };
         for scale in [1., 2.] {
-            for (palette, mode) in [(&LIGHT, "light"), (&DARK, "dark")] {
+            for (palette, mode) in [(theme::LIGHT, "light"), (theme::DARK, "dark")] {
+                let palette = Palette::of(&palette);
                 let (title, _, _) = draw_title("Documents", scale, palette.text, 600.).unwrap();
                 save(&format!("title-{mode}-{scale}"), title);
                 for button in BUTTONS {

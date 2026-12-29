@@ -2,6 +2,7 @@ use std::collections::hash_map::Entry;
 
 use niri_ipc::PositionChange;
 use smithay::backend::renderer::utils::on_commit_buffer_handler;
+use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
 use smithay::reexports::calloop::Interest;
 use smithay::reexports::wayland_server::protocol::wl_buffer;
@@ -23,7 +24,7 @@ use crate::handlers::XDG_ACTIVATION_TOKEN_TIMEOUT;
 use crate::layout::{ActivateWindow, AddWindowTarget, LayoutElement as _};
 use crate::niri::{CastTarget, ClientState, LockState, State};
 use crate::utils::transaction::Transaction;
-use crate::utils::{is_mapped, send_scale_transform};
+use crate::utils::{get_monotonic_time, is_mapped, send_scale_transform};
 use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped};
 
 impl CompositorHandler for State {
@@ -79,6 +80,24 @@ impl CompositorHandler for State {
         if surface == &root_surface {
             // This is a root surface commit. It might have mapped a previously-unmapped toplevel.
             if let Entry::Occupied(entry) = self.niri.unmapped_windows.entry(surface.clone()) {
+                let unseen = matches!(
+                    &entry.get().state,
+                    InitialConfigureState::Configured { rules, .. } if rules.unseen == Some(true)
+                );
+                if is_mapped(surface) && unseen {
+                    // Porcelain: it stays out of the layout, so it isn't in the dock, the window
+                    // switcher or the overview either. Its app draws on as if it were shown.
+                    entry.get().window.on_commit();
+                    let time = get_monotonic_time();
+                    let output = self.niri.global_space.outputs().next().cloned();
+                    if let Some(output) = output {
+                        send_frames_surface_tree(surface, &output, time, None, |_, _| {
+                            Some(output.clone())
+                        });
+                    }
+                    return;
+                }
+
                 if is_mapped(surface) {
                     // The toplevel got mapped.
                     let Unmapped {

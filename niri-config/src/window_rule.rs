@@ -34,6 +34,9 @@ pub struct WindowRule {
     pub open_floating: Option<bool>,
     #[knuffel(child, unwrap(argument))]
     pub open_focused: Option<bool>,
+    /// Porcelain: the window is never shown anywhere, its app just thinks so.
+    #[knuffel(child, unwrap(argument))]
+    pub unseen: Option<bool>,
 
     // Rules applied dynamically.
     #[knuffel(child, unwrap(argument))]

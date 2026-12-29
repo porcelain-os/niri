@@ -154,8 +154,22 @@ impl State {
         let location = pointer.current_location();
         let grabbed = pointer.is_grabbed();
         self.update_title_bar_hover_at(location);
+        self.update_overview_hover(location, grabbed);
         if !grabbed {
             self.update_resize_band_hover(location);
+        }
+    }
+
+    /// Porcelain: in the overview, the window under the pointer has a ring.
+    fn update_overview_hover(&mut self, location: Point<f64, Logical>, grabbed: bool) {
+        let shown = self.niri.layout.is_overview_open()
+            && !grabbed
+            && self.niri.pointer_visibility.is_visible();
+        let window = shown.then(|| self.niri.window_under(location)).flatten();
+        let window = window.map(|mapped| mapped.window.clone());
+        if self.niri.layout.hover_in_overview(window.as_ref()) {
+            // FIXME: granular.
+            self.niri.queue_redraw_all();
         }
     }
 

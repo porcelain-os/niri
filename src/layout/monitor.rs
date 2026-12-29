@@ -1,9 +1,11 @@
 use std::cmp::min;
 use std::iter::zip;
+use std::mem;
 use std::rc::Rc;
 use std::time::Duration;
 
-use niri_config::{CornerRadius, LayoutPart};
+use niri_config::porcelain::theme::{motion, spread};
+use niri_config::{CornerRadius, GradientInterpolation, LayoutPart};
 use smithay::backend::renderer::element::utils::{
     CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement,
 };
@@ -19,12 +21,14 @@ use super::workspace::{
     WorkspaceRenderElement,
 };
 use super::{compute_overview_zoom, ActivateWindow, HitType, LayoutElement, Options};
-use crate::animation::{Animation, Clock};
+use crate::animation::{Animation, Clock, Curve};
 use crate::input::swipe_tracker::SwipeTracker;
 use crate::niri_render_elements;
+use crate::render_helpers::border::BorderRenderElement;
 use crate::render_helpers::renderer::NiriRenderer;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::solid_color::SolidColorRenderElement;
+use crate::render_helpers::window_frame::Cover;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
 use crate::rubber_band::RubberBand;
@@ -84,6 +88,9 @@ pub struct Monitor<W: LayoutElement> {
     pub(super) overview_open: bool,
     /// Progress of the overview zoom animation, 1 is fully in overview.
     overview_progress: Option<OverviewProgress>,
+    /// Porcelain: a ring around the window under the pointer in the overview, and the ones that
+    /// still fade out.
+    rings: Vec<Ring<W::Id>>,
     /// Clock for driving animations.
     pub(super) clock: Clock,
     /// Configurable properties of the layout as received from the parent layout.
@@ -194,7 +201,17 @@ niri_render_elements! {
         UncroppedInsertHint = InsertHintRenderElement,
         Shadow = ShadowRenderElement,
         SolidColor = SolidColorRenderElement,
+        Ring = BorderRenderElement,
     }
+}
+
+/// Porcelain: the ring around a window that a click would open.
+#[derive(Debug)]
+struct Ring<Id> {
+    window: Id,
+    /// How visible it is, 0 to 1.
+    fade: Animation,
+    element: BorderRenderElement,
 }
 
 pub type MonitorRenderElement<R> =
@@ -338,6 +355,7 @@ impl<W: LayoutElement> Monitor<W> {
             insert_hint_render_loc: None,
             overview_open: false,
             overview_progress: None,
+            rings: Vec::new(),
             workspace_switch: None,
             clock,
             base_options,
@@ -1093,6 +1111,7 @@ impl<W: LayoutElement> Monitor<W> {
             .as_ref()
             .is_some_and(|s| s.is_animation_ongoing())
             || self.workspaces.iter().any(|ws| ws.are_animations_ongoing())
+            || self.rings.iter().any(|ring| !ring.fade.is_done())
     }
 
     pub fn are_transitions_ongoing(&self) -> bool {
@@ -1103,7 +1122,106 @@ impl<W: LayoutElement> Monitor<W> {
                 .any(|ws| ws.are_transitions_ongoing())
     }
 
-    pub fn update_render_elements(&mut self, is_active: bool) {
+    /// Porcelain: which window the pointer is over in the overview. Returns whether that is new.
+    pub(super) fn hover_in_overview(&mut self, window: Option<&W::Id>) -> bool {
+        self.rings
+            .retain(|ring| ring.fade.to() > 0. || !ring.fade.is_done());
+        let window = window.filter(|_| self.overview_progress.is_some());
+        let clock = &self.clock;
+        let fade = |from: f64, to: f64| {
+            let ms = if to > 0. {
+                motion::HOVER_IN_MS
+            } else {
+                motion::HOVER_OUT_MS
+            };
+            Animation::ease(clock.clone(), from, to, 0., ms.into(), Curve::EaseOutCubic)
+        };
+        let mut changed = false;
+        for ring in &mut self.rings {
+            let to = if Some(&ring.window) == window { 1. } else { 0. };
+            if ring.fade.to() != to {
+                ring.fade = fade(ring.fade.value(), to);
+                changed = true;
+            }
+        }
+        if let Some(window) = window {
+            let here = |ws: &Workspace<W>| ws.has_window(window);
+            if self.rings.iter().all(|ring| ring.window != *window)
+                && self.workspaces.iter().any(here)
+            {
+                self.rings.push(Ring {
+                    window: window.clone(),
+                    fade: fade(0., 1.),
+                    element: BorderRenderElement::empty(),
+                });
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Where the rings are that don't fade out.
+    #[cfg(test)]
+    pub fn rings(&self) -> Vec<Rectangle<f64, Logical>> {
+        use smithay::backend::renderer::element::Element as _;
+        let seen = self.rings.iter().filter(|ring| ring.fade.to() > 0.);
+        seen.map(|ring| ring.element.geometry(1.0.into()).to_f64().to_logical(1.))
+            .collect()
+    }
+
+    /// Porcelain: puts the rings around their windows.
+    fn update_rings(&mut self) {
+        let Some(progress) = self.overview_progress.as_ref().map(|p| p.value()) else {
+            self.rings.clear();
+            return;
+        };
+        let mut rings = mem::take(&mut self.rings);
+        let scale = self.scale.fractional_scale();
+        let palette = self.options.porcelain.palette();
+        let color = niri_config::porcelain::color(palette.accent);
+        let width = round_logical_in_physical_max1(scale, spread::RING_WIDTH);
+        let around = width + round_logical_in_physical_max1(scale, spread::RING_GAP);
+        rings.retain_mut(|ring| {
+            for (ws, geo) in self.workspaces_with_render_geo() {
+                for (tile, pos, place) in ws.spread_tiles(progress) {
+                    if tile.window().id() != &ring.window {
+                        continue;
+                    }
+                    let size = tile.animated_tile_size().upscale(place.scale);
+                    let loc = geo.loc + place.offset + pos.upscale(place.scale);
+                    let loc = loc - Point::from((around, around));
+                    let loc = loc.to_physical_precise_round(scale).to_logical(scale);
+                    let size = size + Size::from((around, around)).upscale(2.);
+                    let size = size.to_physical_precise_round(scale).to_logical(scale);
+                    let radius = tile.cover(pos).radius.scaled_by(place.scale as f32);
+                    let radius = radius.expanded_by(around as f32);
+                    let area = Rectangle::from_size(size);
+                    ring.element.update(
+                        size,
+                        area,
+                        GradientInterpolation::default(),
+                        color,
+                        color,
+                        0.,
+                        area,
+                        width as f32,
+                        radius.fit_to(size.w as f32, size.h as f32),
+                        scale as f32,
+                        (ring.fade.clamped_value() * progress.clamp(0., 1.)) as f32,
+                    );
+                    ring.element = ring.element.clone().with_location(loc);
+                    return true;
+                }
+            }
+            false
+        });
+        self.rings = rings;
+    }
+
+    /// `moved` is a window that is being dragged over this monitor.
+    pub fn update_render_elements(&mut self, is_active: bool, moved: Option<Cover>) {
+        self.update_rings();
+
         let mut insert_hint_ws_geo = None;
         let insert_hint_ws_id = self
             .insert_hint
@@ -1113,7 +1231,11 @@ impl<W: LayoutElement> Monitor<W> {
         let progress = self.overview_progress.as_ref();
         let spread = progress.map_or(0., |p| p.value().clamp(0., 1.));
         for (ws, geo) in self.workspaces_with_render_geo_mut(true) {
-            ws.update_render_elements(is_active, spread);
+            let moved = moved.map(|mut moved| {
+                moved.area.loc -= geo.loc;
+                moved
+            });
+            ws.update_render_elements(is_active, spread, moved);
 
             if Some(ws.id()) == insert_hint_ws_id {
                 insert_hint_ws_geo = Some(geo);
@@ -1770,6 +1892,14 @@ impl<W: LayoutElement> Monitor<W> {
                 Relocate::Relative,
             )
         };
+
+        for ring in &self.rings {
+            let elem = MonitorInnerRenderElement::from(ring.element.clone());
+            let elem = RescaleRenderElement::from_element(elem, Point::default(), 1.);
+            let elem =
+                RelocateRenderElement::from_element(elem, Point::default(), Relocate::Relative);
+            push(elem);
+        }
 
         for (ws, geo) in self.workspaces_with_render_geo() {
             // Macro instead of closure because ws and insert hint have different elem types.

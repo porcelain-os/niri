@@ -31,11 +31,87 @@ fn edge_width(scale: f64) -> f64 {
     round_logical_in_physical_max1(scale, glass::EDGE_WIDTH)
 }
 
+/// A window in front, whose glass shows no shadow of what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cover {
+    pub area: Rectangle<f64, Logical>,
+    pub radius: CornerRadius,
+    /// How much of the shadow it takes away, 0 to 1: less while it opens.
+    pub amount: f32,
+}
+
+impl Cover {
+    /// Its shape in rows of whole pixels, within `size` pixels for an area as large as `whole`.
+    fn rows(
+        &self,
+        whole: Size<f64, Logical>,
+        size: Size<i32, Physical>,
+    ) -> Vec<Rectangle<i32, Physical>> {
+        let zoom = f64::from(size.w) / whole.w;
+        let pixel = |x: f64| (x * zoom).round() as i32;
+        let area = Rectangle::from_extremities(
+            (pixel(self.area.loc.x), pixel(self.area.loc.y)),
+            (
+                pixel(self.area.loc.x + self.area.size.w),
+                pixel(self.area.loc.y + self.area.size.h),
+            ),
+        );
+        // How far a round corner is from the window's side, `row` rows from its top or bottom.
+        let inset = |radius: f32, row: i32| {
+            let radius = f64::from(radius) * zoom;
+            let up = radius - f64::from(row) - 0.5;
+            let across = f64::max(0., radius * radius - up * up).sqrt();
+            if up > 0. {
+                (radius - across).round() as i32
+            } else {
+                0
+            }
+        };
+        let r = self.radius;
+        let largest = f32::max(
+            f32::max(r.top_left, r.top_right),
+            f32::max(r.bottom_left, r.bottom_right),
+        );
+        let corner = i32::min((f64::from(largest) * zoom).ceil() as i32, area.size.h / 2);
+
+        let mut rows: Vec<Rectangle<i32, Physical>> = Vec::new();
+        let mut row = |y: i32, height: i32, left: i32, right: i32| {
+            let loc = area.loc + Point::from((left, y));
+            let size = Size::from((area.size.w - left - right, height));
+            if size.w <= 0 || size.h <= 0 {
+                return;
+            }
+            // Rows that are alike make one.
+            match rows.last_mut() {
+                Some(last)
+                    if last.loc.x == loc.x
+                        && last.size.w == size.w
+                        && last.loc.y + last.size.h == loc.y =>
+                {
+                    last.size.h += size.h;
+                }
+                _ => rows.push(Rectangle::new(loc, size)),
+            }
+        };
+        for y in 0..corner {
+            row(y, 1, inset(r.top_left, y), inset(r.top_right, y));
+        }
+        row(corner, area.size.h - 2 * corner, 0, 0);
+        for y in (0..corner).rev() {
+            let (left, right) = (inset(r.bottom_left, y), inset(r.bottom_right, y));
+            row(area.size.h - 1 - y, 1, left, right);
+        }
+        rows
+    }
+}
+
 /// The shadow and edge light of one window.
 #[derive(Debug)]
 pub struct WindowFrame {
     shader: ShaderRenderElement,
     params: Option<Params>,
+    /// Relative to the window.
+    covers: Rc<[Cover]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,6 +129,9 @@ pub struct WindowFrameRenderElement {
     shader: ShaderRenderElement,
     /// The window's middle, where nothing is drawn, as fractions of the whole area.
     hollow: [Rectangle<f64, Buffer>; 2],
+    /// Relative to the whole area, which is this large.
+    covers: Vec<Cover>,
+    size: Size<f64, Logical>,
 }
 
 impl WindowFrame {
@@ -60,7 +139,22 @@ impl WindowFrame {
         Self {
             shader: ShaderRenderElement::empty(ProgramType::WindowFrame, Kind::Unspecified),
             params: None,
+            covers: Rc::new([]),
         }
+    }
+
+    /// The windows in front of this one, relative to it. The shadow only changes where one of them
+    /// moved, opened or went away, and all of that is drawn again anyway.
+    pub fn set_covers(&mut self, covers: Vec<Cover>) {
+        if *self.covers != *covers {
+            self.covers = covers.into();
+        }
+    }
+
+    /// The window's corners.
+    pub fn radius(&self) -> CornerRadius {
+        self.params
+            .map_or_else(Default::default, |params| params.radius)
     }
 
     /// `shadow` is how strong the shadow is, 0 to 1.
@@ -155,6 +249,16 @@ impl WindowFrame {
         Some(WindowFrameRenderElement {
             shader: self.shader.clone().with_location(location),
             hollow,
+            covers: self
+                .covers
+                .iter()
+                .map(|cover| {
+                    let mut cover = *cover;
+                    cover.area.loc += Point::from((margin, margin));
+                    cover
+                })
+                .collect(),
+            size: area,
         })
     }
 }
@@ -231,7 +335,32 @@ impl RenderElement<GlesRenderer> for WindowFrameRenderElement {
             let size = (i32::max(0, end.0 - start.0), i32::max(0, end.1 - start.1));
             Rectangle::new(start.into(), size.into())
         });
-        let damage = Rectangle::subtract_rects_many(damage.iter().copied(), hollow);
+        let mut damage = Rectangle::subtract_rects_many(damage.iter().copied(), hollow);
+
+        // Only part of it shows through the glass of a window that is still opening.
+        for cover in &self.covers {
+            let rows = cover.rows(self.size, dst.size);
+            if cover.amount < 1. {
+                let behind: Vec<_> = damage
+                    .iter()
+                    .flat_map(|rect| rows.iter().filter_map(|row| rect.intersection(*row)))
+                    .collect();
+                if !behind.is_empty() {
+                    let alpha = self.shader.alpha() * (1. - cover.amount);
+                    let shader = self.shader.clone().with_alpha(alpha);
+                    RenderElement::<GlesRenderer>::draw(
+                        &shader,
+                        frame,
+                        src,
+                        dst,
+                        &behind,
+                        &[],
+                        cache,
+                    )?;
+                }
+            }
+            damage = Rectangle::subtract_rects_many(damage, rows);
+        }
         if damage.is_empty() {
             return Ok(());
         }
@@ -272,5 +401,30 @@ impl<'render> RenderElement<TtyRenderer<'render>> for WindowFrameRenderElement {
         renderer: &mut TtyRenderer<'render>,
     ) -> Option<UnderlyingStorage<'_>> {
         self.shader.underlying_storage(renderer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cover_has_the_shape_of_its_window() {
+        let cover = Cover {
+            area: Rectangle::new(Point::from((10., 20.)), Size::from((100., 60.))),
+            radius: CornerRadius::from(16.),
+            amount: 1.,
+        };
+        let rows = cover.rows(Size::from((200., 200.)), Size::from((250, 250)));
+        // Together they are as large as the round shape, and none lies over another.
+        let all: i32 = rows.iter().map(|row| row.size.w * row.size.h).sum();
+        let round = 125. * 75. - (4. - std::f64::consts::PI) * 20. * 20.;
+        assert!((f64::from(all) - round).abs() < 20., "{all} of {round}");
+        for (i, row) in rows.iter().enumerate() {
+            assert!(rows[..i].iter().all(|other| !other.overlaps(*row)));
+        }
+        assert!(rows.len() < 30, "{}", rows.len());
+        let first = rows[0];
+        assert!(first.loc.y == 25 && first.loc.x > 20 && first.size.w < 115);
     }
 }

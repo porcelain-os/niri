@@ -19,6 +19,7 @@ use super::{
 use crate::animation::{Animation, Clock};
 use crate::niri_render_elements;
 use crate::render_helpers::renderer::NiriRenderer;
+use crate::render_helpers::window_frame::Cover;
 use crate::render_helpers::xray::XrayPos;
 use crate::render_helpers::RenderCtx;
 use crate::utils::transaction::TransactionBlocker;
@@ -319,23 +320,41 @@ impl<W: LayoutElement> FloatingSpace<W> {
     /// shadows of windows stacked on top of each other don't add up to a black rim.
     ///
     /// Spread out in the overview, by `spread`, none covers another.
-    fn update_shadow_strengths(&mut self, spread: f64) {
-        let areas: Vec<_> = self
-            .tiles_with_offsets()
-            .map(|(tile, offset)| {
-                let shown = !tile.window().is_minimized();
-                let pos = offset + tile.render_offset();
-                shown.then(|| Rectangle::new(pos, tile.animated_tile_size()))
-            })
-            .collect();
+    ///
+    /// Where a window is in front, the shadow is gone: its glass would show it as a dark smudge.
+    /// `moved` is a window that is being dragged, in front of all, and `maximized` are the windows
+    /// that some are behind of.
+    fn update_shadows(&mut self, spread: f64, moved: Option<Cover>, maximized: &[Cover]) {
+        let covers = self.tiles_with_offsets().map(|(tile, offset)| {
+            let shown = !tile.window().is_minimized();
+            shown.then(|| tile.cover(offset + tile.render_offset()))
+        });
+        let covers: Vec<_> = std::iter::once(moved).chain(covers).collect();
         for (i, tile) in self.tiles.iter_mut().enumerate() {
-            let Some(area) = areas[i] else {
+            let Some(area) = covers[i + 1].map(|cover| cover.area) else {
                 continue;
             };
-            let strength = areas[..i]
-                .iter()
-                .flatten()
+            let maximized = maximized.iter().filter(|_| self.data[i].behind);
+            let above = covers[..=i].iter().flatten().chain(maximized);
+
+            let reach = theme::window::SHADOW_REACH + theme::window::SHADOW_DROP;
+            let mut around = area;
+            around.loc -= Point::from((reach, reach));
+            around.size += Size::from((reach, reach)).upscale(2.);
+            let behind = above.clone().filter(|above| above.area.overlaps(around));
+            let relative = behind.map(|above| {
+                let mut cover = *above;
+                cover.area.loc -= area.loc;
+                cover.amount *= 1. - spread as f32;
+                cover
+            });
+            tile.set_covers(relative.collect());
+
+            // Not for the dragged one: it would draw all windows on its way anew.
+            let strength = above
+                .skip(usize::from(moved.is_some()))
                 .map(|above| {
+                    let above = above.area;
                     // How far this window sticks out from under the other one.
                     let out = f64::max(above.loc.x - area.loc.x, above.loc.y - area.loc.y);
                     let end = (area.loc + area.size) - (above.loc + above.size);
@@ -352,8 +371,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
         is_active: bool,
         view_rect: Rectangle<f64, Logical>,
         spread: f64,
+        moved: Option<Cover>,
+        maximized: &[Cover],
     ) {
-        self.update_shadow_strengths(spread);
+        self.update_shadows(spread, moved, maximized);
 
         let active = self.active_window_id.clone();
         for (tile, offset) in self.tiles_with_offsets_mut() {

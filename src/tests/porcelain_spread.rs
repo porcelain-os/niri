@@ -114,3 +114,62 @@ fn nothing_to_spread_on_an_empty_desktop() {
     open_window(&mut f, id, "two");
     assert!(!f.niri().layout.is_overview_open());
 }
+
+#[test]
+fn the_window_under_the_mouse_has_a_ring() {
+    let (mut f, id) = fixture();
+    open_window(&mut f, id, "one");
+    open_window(&mut f, id, "two");
+    let rings = |f: &mut Fixture| {
+        let output = f.niri_output(1);
+        let niri = f.niri();
+        niri.update_render_elements(Some(&output));
+        niri.layout.monitor_for_output(&output).unwrap().rings()
+    };
+    move_to(&mut f, 500., 540.);
+    assert!(rings(&mut f).is_empty());
+
+    f.niri().layout.toggle_overview();
+    f.niri_complete_animations();
+    move_to(&mut f, 510., 540.);
+    f.niri_complete_animations();
+    let left = rings(&mut f);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].contains((510., 540.)));
+
+    move_to(&mut f, 1400., 540.);
+    f.niri_complete_animations();
+    move_to(&mut f, 1401., 540.);
+    let right = rings(&mut f);
+    assert_eq!(right.len(), 1);
+    assert!(right[0].contains((1401., 540.)));
+    assert!(!right[0].overlaps(left[0]));
+
+    // Between the windows, and back on the desktop, there is none.
+    move_to(&mut f, 5., 540.);
+    f.niri_complete_animations();
+    move_to(&mut f, 6., 540.);
+    assert!(rings(&mut f).is_empty());
+    move_to(&mut f, 500., 540.);
+    f.niri().layout.toggle_overview();
+    f.niri_complete_animations();
+    assert!(rings(&mut f).is_empty());
+}
+
+#[test]
+fn an_unseen_window_is_nowhere() {
+    let config = r#"window-rule { match title="^hidden$"; unseen true; }"#;
+    let mut f = Fixture::with_porcelain_config(niri_config::Config::parse_mem(config).unwrap());
+    f.add_output(1, (1920, 1080));
+    let id = f.add_client();
+    open_window(&mut f, id, "one");
+    open_window(&mut f, id, "hidden");
+    assert_eq!(f.niri().layout.windows().count(), 1);
+    assert_eq!(focused(&mut f), "one");
+    // It closes like any other.
+    let surface = f.client(id).state.windows.last().unwrap().surface.clone();
+    f.client(id).window(&surface).attach_null();
+    f.client(id).window(&surface).commit();
+    f.double_roundtrip(id);
+    assert_eq!(f.niri().layout.windows().count(), 1);
+}
