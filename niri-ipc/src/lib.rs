@@ -202,7 +202,7 @@ pub enum Response {
 }
 
 /// Porcelain: the appearance settings.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
 #[serde(default)]
 pub struct Porcelain {
@@ -212,6 +212,8 @@ pub struct Porcelain {
     pub reduce_transparency: bool,
     /// Replace scaling, sliding and settling with plain fades.
     pub reduce_motion: bool,
+    /// The user's own accent color (`#RRGGBB`), instead of Porcelain's.
+    pub accent: Option<String>,
 }
 
 /// Porcelain: the mouse, touchpad and keyboard settings. `None` means the config's value.

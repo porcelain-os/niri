@@ -38,7 +38,7 @@ use crate::render_helpers::resize::ResizeRenderElement;
 use crate::render_helpers::shadow::ShadowRenderElement;
 use crate::render_helpers::snapshot::RenderSnapshot;
 use crate::render_helpers::solid_color::{SolidColorBuffer, SolidColorRenderElement};
-use crate::render_helpers::window_frame::{WindowFrame, WindowFrameRenderElement};
+use crate::render_helpers::window_frame::{Cover, WindowFrame, WindowFrameRenderElement};
 use crate::render_helpers::xray::{Xray, XrayPos};
 use crate::render_helpers::{RenderCtx, RenderTarget};
 use crate::utils::transaction::Transaction;
@@ -845,6 +845,24 @@ impl<W: LayoutElement> Tile<W> {
     /// the shadows of stacked windows don't add up to a black rim.
     pub fn set_shadow_strength(&mut self, strength: f64) {
         self.shadow_strength = strength;
+    }
+
+    /// Porcelain: the windows in front, relative to this one. Its shadow doesn't show behind them.
+    pub fn set_covers(&mut self, covers: Vec<Cover>) {
+        self.window_frame.set_covers(covers);
+    }
+
+    /// Porcelain: what this window hides of the shadows behind it, when it is at `loc`.
+    pub fn cover(&self, loc: Point<f64, Logical>) -> Cover {
+        let alpha = self.alpha_animation.as_ref();
+        let open = self.open_animation.as_ref();
+        let amount = alpha.map_or(1., |alpha| alpha.anim.clamped_value() as f32)
+            * open.map_or(1., |open| open.zoom_and_alpha().1);
+        Cover {
+            area: Rectangle::new(loc, self.animated_tile_size()),
+            radius: self.window_frame.radius(),
+            amount: amount.clamp(0., 1.),
+        }
     }
 
     pub fn scale(&self) -> f64 {

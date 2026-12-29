@@ -213,7 +213,7 @@ impl Thumbnail {
         let _span = tracy_client::span!("Thumbnail::render");
 
         let s = Scale::from(scale);
-        let palette = panel::palette(look);
+        let palette = look.palette();
 
         let tile = self.app_id.as_ref().and_then(|app_id| {
             let mut tile = self.tile.borrow_mut();
@@ -328,9 +328,14 @@ impl Thumbnail {
 
         // Our own apps' windows are glass: they need something behind them here, too.
         let mut backing = self.backing.borrow_mut();
-        let solid = niri_config::porcelain::color(palette.solid);
+        let under = if look.reduce_transparency {
+            palette.solid
+        } else {
+            palette.window_tint
+        };
+        let under = niri_config::porcelain::color(under);
         let radius = switcher::PICTURE_RADIUS;
-        panel::fill(&mut backing, preview_geo.size, solid, radius, scale);
+        panel::fill(&mut backing, preview_geo.size, under, radius, scale);
         push(backing.clone().with_location(preview_geo.loc).into());
     }
 }

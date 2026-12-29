@@ -8,11 +8,13 @@
 //! Units: sizes are logical pixels (`f64`), times are milliseconds (`u32`, names end in `_MS`),
 //! amounts are fractions (`f64`, 35% is `0.35`), counts are `usize`.
 
-#![no_std]
-
+mod accent;
 #[rustfmt::skip]
 mod tokens;
 
+pub use accent::Accent;
+#[cfg(feature = "serde")]
+pub use accent::text as accent_text;
 pub use tokens::*;
 
 /// The niri configuration generated from the same tokens: blur, window animations and corner

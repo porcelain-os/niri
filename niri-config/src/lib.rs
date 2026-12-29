@@ -1799,6 +1799,7 @@ mod tests {
                     open_focused: Some(
                         true,
                     ),
+                    unseen: None,
                     min_width: None,
                     min_height: None,
                     max_width: None,
@@ -2400,6 +2401,7 @@ mod tests {
                 dark_mode: false,
                 reduce_transparency: false,
                 reduce_motion: false,
+                accent: None,
             },
         }
         "#);

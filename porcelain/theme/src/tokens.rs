@@ -513,6 +513,295 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
     }
 }
 
+impl Palette {
+    /// The palette with every color changed by `to`.
+    pub fn map(self, to: impl Fn(crate::Color) -> crate::Color) -> Self {
+        Self {
+            text: to(self.text),
+            secondary_text: to(self.secondary_text),
+            groove_text: to(self.groove_text),
+            accent: to(self.accent),
+            glow: to(self.glow),
+            bar_secondary_text: to(self.bar_secondary_text),
+            bar_accent: to(self.bar_accent),
+            bar_glow: to(self.bar_glow),
+            bar_line: to(self.bar_line),
+            glass_tint: to(self.glass_tint),
+            solid: to(self.solid),
+            clear_tint: to(self.clear_tint),
+            edge_start: to(self.edge_start),
+            edge_middle: to(self.edge_middle),
+            edge_end: to(self.edge_end),
+            window_shadow: to(self.window_shadow),
+            line: to(self.line),
+            track: to(self.track),
+            thin_track: to(self.thin_track),
+            thin_fill: to(self.thin_fill),
+            glass_knob: to(self.glass_knob),
+            well: to(self.well),
+            on_accent: to(self.on_accent),
+            knob: to(self.knob),
+            knob_on: to(self.knob_on),
+            knob_shadow: to(self.knob_shadow),
+            desktop_top: to(self.desktop_top),
+            desktop_bottom: to(self.desktop_bottom),
+            segment_on: to(self.segment_on),
+            preview_dock: to(self.preview_dock),
+            window_tint: to(self.window_tint),
+            menu_tint: to(self.menu_tint),
+            menu_edge: to(self.menu_edge),
+            menu_shadow: to(self.menu_shadow),
+            menu_secondary_text: to(self.menu_secondary_text),
+            card_start: to(self.card_start),
+            card_end: to(self.card_end),
+            card_edge: to(self.card_edge),
+            slab_start: to(self.slab_start),
+            slab_end: to(self.slab_end),
+            slab_edge: to(self.slab_edge),
+            slab_pressed: to(self.slab_pressed),
+            main_start: to(self.main_start),
+            main_end: to(self.main_end),
+            main_edge: to(self.main_edge),
+            main_pressed: to(self.main_pressed),
+            main_text: to(self.main_text),
+            rim_start: to(self.rim_start),
+            rim_middle: to(self.rim_middle),
+            rim_end: to(self.rim_end),
+            main_rim_start: to(self.main_rim_start),
+            main_rim_middle: to(self.main_rim_middle),
+            main_rim_end: to(self.main_rim_end),
+            menu_rim_start: to(self.menu_rim_start),
+            menu_rim_middle: to(self.menu_rim_middle),
+            menu_rim_end: to(self.menu_rim_end),
+            app_tile_start: to(self.app_tile_start),
+            app_tile_end: to(self.app_tile_end),
+            app_tile_edge: to(self.app_tile_edge),
+            app_tile_rim_start: to(self.app_tile_rim_start),
+            app_tile_rim_middle: to(self.app_tile_rim_middle),
+            app_tile_rim_end: to(self.app_tile_rim_end),
+            app_tile_opposite_start: to(self.app_tile_opposite_start),
+            app_tile_opposite_end: to(self.app_tile_opposite_end),
+            app_tile_glow: to(self.app_tile_glow),
+            chip: to(self.chip),
+            bud: to(self.bud),
+            segment_start: to(self.segment_start),
+            segment_end: to(self.segment_end),
+            ink: to(self.ink),
+            ink_text: to(self.ink_text),
+            switch_on: to(self.switch_on),
+            switch_knob_on: to(self.switch_knob_on),
+            switch_knob_off: to(self.switch_knob_off),
+            switch_knob_edge: to(self.switch_knob_edge),
+            thumb: to(self.thumb),
+            thumb_edge: to(self.thumb_edge),
+            groove: to(self.groove),
+            groove_edge: to(self.groove_edge),
+            field: to(self.field),
+            field_edge: to(self.field_edge),
+            chosen: to(self.chosen),
+            selection: to(self.selection),
+            ring: to(self.ring),
+            scroll_thumb: to(self.scroll_thumb),
+            red_words: to(self.red_words),
+            status_red: to(self.status_red),
+            status_yellow: to(self.status_yellow),
+            status_green: to(self.status_green),
+        }
+    }
+
+    /// The colors with their names in tokens.css, which start with `--color-` there.
+    pub fn named(&self) -> [(&'static str, crate::Color); 89] {
+        [
+            ("text", self.text),
+            ("secondary-text", self.secondary_text),
+            ("groove-text", self.groove_text),
+            ("accent", self.accent),
+            ("glow", self.glow),
+            ("bar-secondary-text", self.bar_secondary_text),
+            ("bar-accent", self.bar_accent),
+            ("bar-glow", self.bar_glow),
+            ("bar-line", self.bar_line),
+            ("glass-tint", self.glass_tint),
+            ("solid", self.solid),
+            ("clear-tint", self.clear_tint),
+            ("edge-start", self.edge_start),
+            ("edge-middle", self.edge_middle),
+            ("edge-end", self.edge_end),
+            ("window-shadow", self.window_shadow),
+            ("line", self.line),
+            ("track", self.track),
+            ("thin-track", self.thin_track),
+            ("thin-fill", self.thin_fill),
+            ("glass-knob", self.glass_knob),
+            ("well", self.well),
+            ("on-accent", self.on_accent),
+            ("knob", self.knob),
+            ("knob-on", self.knob_on),
+            ("knob-shadow", self.knob_shadow),
+            ("desktop-top", self.desktop_top),
+            ("desktop-bottom", self.desktop_bottom),
+            ("segment-on", self.segment_on),
+            ("preview-dock", self.preview_dock),
+            ("window-tint", self.window_tint),
+            ("menu-tint", self.menu_tint),
+            ("menu-edge", self.menu_edge),
+            ("menu-shadow", self.menu_shadow),
+            ("menu-secondary-text", self.menu_secondary_text),
+            ("card-start", self.card_start),
+            ("card-end", self.card_end),
+            ("card-edge", self.card_edge),
+            ("slab-start", self.slab_start),
+            ("slab-end", self.slab_end),
+            ("slab-edge", self.slab_edge),
+            ("slab-pressed", self.slab_pressed),
+            ("main-start", self.main_start),
+            ("main-end", self.main_end),
+            ("main-edge", self.main_edge),
+            ("main-pressed", self.main_pressed),
+            ("main-text", self.main_text),
+            ("rim-start", self.rim_start),
+            ("rim-middle", self.rim_middle),
+            ("rim-end", self.rim_end),
+            ("main-rim-start", self.main_rim_start),
+            ("main-rim-middle", self.main_rim_middle),
+            ("main-rim-end", self.main_rim_end),
+            ("menu-rim-start", self.menu_rim_start),
+            ("menu-rim-middle", self.menu_rim_middle),
+            ("menu-rim-end", self.menu_rim_end),
+            ("app-tile-start", self.app_tile_start),
+            ("app-tile-end", self.app_tile_end),
+            ("app-tile-edge", self.app_tile_edge),
+            ("app-tile-rim-start", self.app_tile_rim_start),
+            ("app-tile-rim-middle", self.app_tile_rim_middle),
+            ("app-tile-rim-end", self.app_tile_rim_end),
+            ("app-tile-opposite-start", self.app_tile_opposite_start),
+            ("app-tile-opposite-end", self.app_tile_opposite_end),
+            ("app-tile-glow", self.app_tile_glow),
+            ("chip", self.chip),
+            ("bud", self.bud),
+            ("segment-start", self.segment_start),
+            ("segment-end", self.segment_end),
+            ("ink", self.ink),
+            ("ink-text", self.ink_text),
+            ("switch-on", self.switch_on),
+            ("switch-knob-on", self.switch_knob_on),
+            ("switch-knob-off", self.switch_knob_off),
+            ("switch-knob-edge", self.switch_knob_edge),
+            ("thumb", self.thumb),
+            ("thumb-edge", self.thumb_edge),
+            ("groove", self.groove),
+            ("groove-edge", self.groove_edge),
+            ("field", self.field),
+            ("field-edge", self.field_edge),
+            ("chosen", self.chosen),
+            ("selection", self.selection),
+            ("ring", self.ring),
+            ("scroll-thumb", self.scroll_thumb),
+            ("red-words", self.red_words),
+            ("status-red", self.status_red),
+            ("status-yellow", self.status_yellow),
+            ("status-green", self.status_green),
+        ]
+    }
+}
+
+/// A palette as `$to`, the struct `Shades` that Slint made of tokens.slint, for `Colors.light`
+/// and `Colors.night`. `$color` turns a [`Color`](crate::Color) into Slint's.
+#[macro_export]
+macro_rules! shades {
+    ($to:path, $palette:expr, $color:expr) => {{
+        let (palette, color) = ($palette, $color);
+        type To = $to;
+        To {
+            text: color(palette.text),
+            secondary_text: color(palette.secondary_text),
+            groove_text: color(palette.groove_text),
+            accent: color(palette.accent),
+            glow: color(palette.glow),
+            bar_secondary_text: color(palette.bar_secondary_text),
+            bar_accent: color(palette.bar_accent),
+            bar_glow: color(palette.bar_glow),
+            bar_line: color(palette.bar_line),
+            glass_tint: color(palette.glass_tint),
+            solid: color(palette.solid),
+            clear_tint: color(palette.clear_tint),
+            edge_start: color(palette.edge_start),
+            edge_middle: color(palette.edge_middle),
+            edge_end: color(palette.edge_end),
+            window_shadow: color(palette.window_shadow),
+            line: color(palette.line),
+            track: color(palette.track),
+            thin_track: color(palette.thin_track),
+            thin_fill: color(palette.thin_fill),
+            glass_knob: color(palette.glass_knob),
+            well: color(palette.well),
+            on_accent: color(palette.on_accent),
+            knob: color(palette.knob),
+            knob_on: color(palette.knob_on),
+            desktop_top: color(palette.desktop_top),
+            desktop_bottom: color(palette.desktop_bottom),
+            segment_on: color(palette.segment_on),
+            preview_dock: color(palette.preview_dock),
+            window_tint: color(palette.window_tint),
+            menu_tint: color(palette.menu_tint),
+            menu_edge: color(palette.menu_edge),
+            menu_shadow: color(palette.menu_shadow),
+            menu_secondary_text: color(palette.menu_secondary_text),
+            card_start: color(palette.card_start),
+            card_end: color(palette.card_end),
+            card_edge: color(palette.card_edge),
+            slab_start: color(palette.slab_start),
+            slab_end: color(palette.slab_end),
+            slab_edge: color(palette.slab_edge),
+            slab_pressed: color(palette.slab_pressed),
+            main_start: color(palette.main_start),
+            main_end: color(palette.main_end),
+            main_edge: color(palette.main_edge),
+            main_pressed: color(palette.main_pressed),
+            main_text: color(palette.main_text),
+            rim_start: color(palette.rim_start),
+            rim_middle: color(palette.rim_middle),
+            rim_end: color(palette.rim_end),
+            main_rim_start: color(palette.main_rim_start),
+            main_rim_middle: color(palette.main_rim_middle),
+            main_rim_end: color(palette.main_rim_end),
+            menu_rim_start: color(palette.menu_rim_start),
+            menu_rim_middle: color(palette.menu_rim_middle),
+            menu_rim_end: color(palette.menu_rim_end),
+            app_tile_start: color(palette.app_tile_start),
+            app_tile_end: color(palette.app_tile_end),
+            app_tile_edge: color(palette.app_tile_edge),
+            app_tile_rim_start: color(palette.app_tile_rim_start),
+            app_tile_rim_middle: color(palette.app_tile_rim_middle),
+            app_tile_rim_end: color(palette.app_tile_rim_end),
+            app_tile_opposite_start: color(palette.app_tile_opposite_start),
+            app_tile_opposite_end: color(palette.app_tile_opposite_end),
+            app_tile_glow: color(palette.app_tile_glow),
+            chip: color(palette.chip),
+            bud: color(palette.bud),
+            segment_start: color(palette.segment_start),
+            segment_end: color(palette.segment_end),
+            ink: color(palette.ink),
+            ink_text: color(palette.ink_text),
+            switch_on: color(palette.switch_on),
+            switch_knob_on: color(palette.switch_knob_on),
+            switch_knob_off: color(palette.switch_knob_off),
+            switch_knob_edge: color(palette.switch_knob_edge),
+            thumb: color(palette.thumb),
+            thumb_edge: color(palette.thumb_edge),
+            groove: color(palette.groove),
+            groove_edge: color(palette.groove_edge),
+            field: color(palette.field),
+            field_edge: color(palette.field_edge),
+            chosen: color(palette.chosen),
+            selection: color(palette.selection),
+            ring: color(palette.ring),
+            scroll_thumb: color(palette.scroll_thumb),
+            red_words: color(palette.red_words),
+        }
+    }};
+}
+
 pub mod glass {
     //! The one material for windows, the top bar, the dock and menus (the deck's Glass Material
     //! slide): the background behind it is blurred, made more colorful, grained, then tinted with
@@ -1072,6 +1361,8 @@ pub mod dock {
     /// The name label over a hovered icon: height, side padding, space above the dock, and how long
     /// the mouse rests before it shows.
     pub const LABEL_DELAY_MS: u32 = 400;
+    /// The menus of the logo and of an app (a click on the logo, a right click on an app): as in [menu], but this wide.
+    pub const MENU_WIDTH: f64 = 204.0;
 }
 
 pub mod app_tile {
@@ -1378,6 +1669,48 @@ pub mod choice {
     pub const COLOR: f64 = 20.0;
 }
 
+pub mod swatch {
+    use crate::{Color};
+
+    /// The colors that Settings offers for the accent. Porcelain's own green-blue is the first, and any other one can
+    /// be mixed next to them.
+    pub const PORCELAIN: Color = Color::hex(0x30525F);
+    /// The colors that Settings offers for the accent. Porcelain's own green-blue is the first, and any other one can
+    /// be mixed next to them.
+    pub const ROSE: Color = Color::hex(0xA3485E);
+    /// The colors that Settings offers for the accent. Porcelain's own green-blue is the first, and any other one can
+    /// be mixed next to them.
+    pub const AMBER: Color = Color::hex(0x96652B);
+    /// The colors that Settings offers for the accent. Porcelain's own green-blue is the first, and any other one can
+    /// be mixed next to them.
+    pub const SAGE: Color = Color::hex(0x527A4B);
+    /// The colors that Settings offers for the accent. Porcelain's own green-blue is the first, and any other one can
+    /// be mixed next to them.
+    pub const VIOLET: Color = Color::hex(0x6C5599);
+    /// The colors that Settings offers for the accent. Porcelain's own green-blue is the first, and any other one can
+    /// be mixed next to them.
+    pub const GRAPHITE: Color = Color::hex(0x575C66);
+    /// The strips to mix a color with: how thick they are.
+    pub const STRIP: f64 = 12.0;
+}
+
+pub mod unfinished {
+    use crate::{Color};
+
+    /// Settings that don't work yet. Ugly on purpose, so that nobody forgets them: this must be gone before anyone
+    /// else uses Porcelain.
+    pub const COLOR: Color = Color::hex(0xFF0000);
+    /// Settings that don't work yet. Ugly on purpose, so that nobody forgets them: this must be gone before anyone
+    /// else uses Porcelain.
+    pub const LINE: f64 = 6.0;
+    /// Settings that don't work yet. Ugly on purpose, so that nobody forgets them: this must be gone before anyone
+    /// else uses Porcelain.
+    pub const ROW_LINE: f64 = 2.0;
+    /// Settings that don't work yet. Ugly on purpose, so that nobody forgets them: this must be gone before anyone
+    /// else uses Porcelain.
+    pub const HEIGHT: f64 = 240.0;
+}
+
 pub mod pages {
     /// The dots for pages: the height of their row, and where the first one starts.
     pub const HEIGHT: f64 = 24.0;
@@ -1626,6 +1959,12 @@ pub mod spread {
     /// All windows at once, side by side. A window is never larger than this much of itself, so that even one alone
     /// shows that this isn't the usual desktop.
     pub const LARGEST: f64 = 0.9;
+    /// The ring around the window under the mouse, in color.accent, and the space between it and the window. It fades
+    /// in and out like a hovered icon's glow.
+    pub const RING_WIDTH: f64 = 3.0;
+    /// The ring around the window under the mouse, in color.accent, and the space between it and the window. It fades
+    /// in and out like a hovered icon's glow.
+    pub const RING_GAP: f64 = 3.0;
 }
 
 pub mod switcher {
@@ -1651,36 +1990,103 @@ pub mod switcher {
 }
 
 pub mod login {
-    //! The login screen: the wallpaper with its logo in full view, the time at the top, the name and the password field at the
-    //! bottom.
+    //! The login screen: the wallpaper turned into soft color, the time at the top, and a glass card in the middle with who
+    //! logs in and the password field.
 
-    /// The time: its size and weight, and the space above it. The day below it.
-    pub const CLOCK: f64 = 66.0;
-    /// The time: its size and weight, and the space above it. The day below it.
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
+    pub const CLOCK: f64 = 84.0;
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
     pub const CLOCK_WEIGHT: usize = 400;
-    /// The time: its size and weight, and the space above it. The day below it.
-    pub const CLOCK_TOP: f64 = 24.0;
-    /// The time: its size and weight, and the space above it. The day below it.
-    pub const DAY: f64 = 19.0;
-    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
-    pub const NAME: f64 = 19.0;
-    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
-    pub const GAP: f64 = 12.0;
-    /// The name, and the space between it and the password field. The words under the field ("Wrong password").
-    pub const SAY_HEIGHT: f64 = 18.0;
-    /// The password field.
-    pub const FIELD_WIDTH: f64 = 258.0;
-    /// The password field.
-    pub const FIELD_HEIGHT: f64 = 36.0;
-    /// The round button in it.
-    pub const GO: f64 = 28.0;
-    /// The pill in the bottom right corner (language, sleep, restart, turn off): its height, and its distance from the edges.
-    pub const CORNER_HEIGHT: f64 = 36.0;
-    /// The pill in the bottom right corner (language, sleep, restart, turn off): its height, and its distance from the edges.
-    pub const CORNER_INSET: f64 = 18.0;
-    /// It fades in over the start-up dots, and away over the desktop.
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
+    pub const CLOCK_GAP: f64 = 10.0;
+    /// The time: its size and weight. The day below it, and the space between them. Both stand halfway between the top of the
+    /// screen and the card.
+    pub const DAY: f64 = 22.0;
+    /// The card. It has the proportions of a bank card, 1.586 to 1.
+    pub const CARD_WIDTH: f64 = 476.0;
+    /// The card. It has the proportions of a bank card, 1.586 to 1.
+    pub const CARD_HEIGHT: f64 = 300.0;
+    /// The space between its edges and the password field.
+    pub const CARD_PADDING: f64 = 30.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE: f64 = 75.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE_ICON: f64 = 33.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE_INSET: f64 = 33.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const FACE_GAP: f64 = 16.0;
+    /// The person: the round picture, the icon in it, their distance from the card's top left corner, the space to the name,
+    /// and the name.
+    pub const NAME: f64 = 32.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const FIELD_HEIGHT: f64 = 57.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const FIELD_INSET: f64 = 22.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const GO: f64 = 45.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const GO_ICON: f64 = 16.0;
+    /// The password field: its height, the space before what is typed and its size, the round button and its arrow.
+    pub const FIELD_TEXT: f64 = 18.0;
+    /// What the system has to say ("Caps Lock is on"), just above the field.
+    pub const SAY: f64 = 14.0;
+    /// What the system has to say ("Caps Lock is on"), just above the field.
+    pub const SAY_GAP: f64 = 9.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK: f64 = 400.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_RIGHT: f64 = 86.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_TOP: f64 = 50.0;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_LIGHT_STRENGTH: f64 = 0.13;
+    /// The large faint logo on the card: its size, how far it runs out at the right and at the top, and how strong it is.
+    pub const MARK_DARK_STRENGTH: f64 = 0.1;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_GAP: f64 = 24.0;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_FACE: f64 = 42.0;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_ICON: f64 = 20.0;
+    /// The other people, below the card: the space to the card, the round picture and its icon, the name.
+    pub const OTHERS_NAME: f64 = 18.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_RIGHT: f64 = 36.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_BOTTOM: f64 = 30.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_TEXT: f64 = 16.0;
+    /// Language, sleep, restart and turn off, in the bottom right corner: their distance from the edges, the size of the words
+    /// and of the icons.
+    pub const CORNER_ICON: f64 = 20.0;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_BLUR: f64 = 72.0;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_LIGHT_SATURATION: f64 = 1.3;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_DARK_SATURATION: f64 = 1.4;
+    /// The soft wallpaper: how far it is blurred, its color, and in dark mode its brightness.
+    pub const WALLPAPER_DARK_BRIGHTNESS: f64 = 0.62;
+    /// People choose their own wallpaper. It is held back to this grey, so that words can be read on it: never darker in light
+    /// mode, never brighter in dark mode.
+    pub const WALLPAPER_LIGHT_DARKEST: f64 = 0.6;
+    /// People choose their own wallpaper. It is held back to this grey, so that words can be read on it: never darker in light
+    /// mode, never brighter in dark mode.
+    pub const WALLPAPER_DARK_BRIGHTEST: f64 = 0.36;
+    /// It fades in over the start-up dots. Then the card fades away and the wallpaper gets sharp, as the desktop has it.
     pub const FADE_IN_TIME_MS: u32 = 300;
-    /// It fades in over the start-up dots, and away over the desktop.
+    /// It fades in over the start-up dots. Then the card fades away and the wallpaper gets sharp, as the desktop has it.
     pub const FADE_OUT_TIME_MS: u32 = 400;
 }
 
@@ -1699,11 +2105,20 @@ pub mod desk {
     pub const LEFT: f64 = 12.0;
     /// The space the dock needs below them.
     pub const BOTTOM: f64 = 84.0;
-    /// Its icon, and the space around and below the icon.
+    /// Its icon in three sizes, and the space around and below the icon. The one in the middle is the usual one; a
+    /// larger icon makes the whole thing that much larger.
+    pub const ICON_SMALL: f64 = 24.0;
+    /// Its icon in three sizes, and the space around and below the icon. The one in the middle is the usual one; a
+    /// larger icon makes the whole thing that much larger.
     pub const ICON: f64 = 36.0;
-    /// Its icon, and the space around and below the icon.
+    /// Its icon in three sizes, and the space around and below the icon. The one in the middle is the usual one; a
+    /// larger icon makes the whole thing that much larger.
+    pub const ICON_LARGE: f64 = 60.0;
+    /// Its icon in three sizes, and the space around and below the icon. The one in the middle is the usual one; a
+    /// larger icon makes the whole thing that much larger.
     pub const PADDING: f64 = 12.0;
-    /// Its icon, and the space around and below the icon.
+    /// Its icon in three sizes, and the space around and below the icon. The one in the middle is the usual one; a
+    /// larger icon makes the whole thing that much larger.
     pub const ICON_GAP: f64 = 9.0;
     /// Its name: up to two lines this high. A soft halo keeps the words readable on any wallpaper.
     pub const NAME: f64 = 12.0;

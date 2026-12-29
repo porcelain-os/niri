@@ -382,6 +382,7 @@ export global Tokens {
     out property <length> dock-label-padding: 12px;
     out property <length> dock-label-gap: 12px;
     out property <duration> dock-label-delay: 400ms;
+    out property <length> dock-menu-width: 204px;
     out property <length> app-tile-size: 44px;
     out property <length> app-tile-radius: 12px;
     out property <length> app-tile-symbol: 22px;
@@ -501,6 +502,17 @@ export global Tokens {
     out property <length> choice-picture-height: 66px;
     out property <length> choice-line: 2px;
     out property <length> choice-color: 20px;
+    out property <color> swatch-porcelain: #30525fff;
+    out property <color> swatch-rose: #a3485eff;
+    out property <color> swatch-amber: #96652bff;
+    out property <color> swatch-sage: #527a4bff;
+    out property <color> swatch-violet: #6c5599ff;
+    out property <color> swatch-graphite: #575c66ff;
+    out property <length> swatch-strip: 12px;
+    out property <color> unfinished-color: #ff0000ff;
+    out property <length> unfinished-line: 6px;
+    out property <length> unfinished-row-line: 2px;
+    out property <length> unfinished-height: 240px;
     out property <length> pages-height: 24px;
     out property <length> pages-start: 4px;
     out property <length> field-padding: 10px;
@@ -591,24 +603,52 @@ export global Tokens {
     out property <length> file-toolbar-height: 42px;
     out property <length> file-drop-height: 120px;
     out property <float> spread-largest: 0.9;
+    out property <length> spread-ring-width: 3px;
+    out property <length> spread-ring-gap: 3px;
     out property <length> switcher-item-width: 228px;
     out property <length> switcher-item-radius: 12px;
     out property <length> switcher-item-padding: 9px;
     out property <length> switcher-title: 13px;
     out property <length> switcher-picture-height: 132px;
     out property <length> switcher-picture-radius: 9px;
-    out property <length> login-clock: 66px;
+    out property <length> login-clock: 84px;
     out property <int> login-clock-weight: 400;
-    out property <length> login-clock-top: 24px;
-    out property <length> login-day: 19px;
-    out property <length> login-name: 19px;
-    out property <length> login-gap: 12px;
-    out property <length> login-say-height: 18px;
-    out property <length> login-field-width: 258px;
-    out property <length> login-field-height: 36px;
-    out property <length> login-go: 28px;
-    out property <length> login-corner-height: 36px;
-    out property <length> login-corner-inset: 18px;
+    out property <length> login-clock-gap: 10px;
+    out property <length> login-day: 22px;
+    out property <length> login-card-width: 476px;
+    out property <length> login-card-height: 300px;
+    out property <length> login-card-padding: 30px;
+    out property <length> login-face: 75px;
+    out property <length> login-face-icon: 33px;
+    out property <length> login-face-inset: 33px;
+    out property <length> login-face-gap: 16px;
+    out property <length> login-name: 32px;
+    out property <length> login-field-height: 57px;
+    out property <length> login-field-inset: 22px;
+    out property <length> login-go: 45px;
+    out property <length> login-go-icon: 16px;
+    out property <length> login-field-text: 18px;
+    out property <length> login-say: 14px;
+    out property <length> login-say-gap: 9px;
+    out property <length> login-mark: 400px;
+    out property <length> login-mark-right: 86px;
+    out property <length> login-mark-top: 50px;
+    out property <float> login-mark-light-strength: 0.13;
+    out property <float> login-mark-dark-strength: 0.1;
+    out property <length> login-others-gap: 24px;
+    out property <length> login-others-face: 42px;
+    out property <length> login-others-icon: 20px;
+    out property <length> login-others-name: 18px;
+    out property <length> login-corner-right: 36px;
+    out property <length> login-corner-bottom: 30px;
+    out property <length> login-corner-text: 16px;
+    out property <length> login-corner-icon: 20px;
+    out property <length> login-wallpaper-blur: 72px;
+    out property <float> login-wallpaper-light-saturation: 1.3;
+    out property <float> login-wallpaper-dark-saturation: 1.4;
+    out property <float> login-wallpaper-dark-brightness: 0.62;
+    out property <float> login-wallpaper-light-darkest: 0.6;
+    out property <float> login-wallpaper-dark-brightest: 0.36;
     out property <duration> login-fade-in-time: 300ms;
     out property <duration> login-fade-out-time: 400ms;
     out property <length> desk-item-width: 96px;
@@ -617,7 +657,9 @@ export global Tokens {
     out property <length> desk-top: 42px;
     out property <length> desk-left: 12px;
     out property <length> desk-bottom: 84px;
+    out property <length> desk-icon-small: 24px;
     out property <length> desk-icon: 36px;
+    out property <length> desk-icon-large: 60px;
     out property <length> desk-padding: 12px;
     out property <length> desk-icon-gap: 9px;
     out property <length> desk-name: 12px;
@@ -649,95 +691,359 @@ export global Tokens {
     out property <length> graph-parts-height: 12px;
 }
 
+// The colors of one mode.
+export struct Shades {
+    text: color,
+    secondary-text: color,
+    groove-text: color,
+    accent: color,
+    glow: color,
+    bar-secondary-text: color,
+    bar-accent: color,
+    bar-glow: color,
+    bar-line: color,
+    glass-tint: color,
+    solid: color,
+    clear-tint: color,
+    edge-start: color,
+    edge-middle: color,
+    edge-end: color,
+    window-shadow: color,
+    line: color,
+    track: color,
+    thin-track: color,
+    thin-fill: color,
+    glass-knob: color,
+    well: color,
+    on-accent: color,
+    knob: color,
+    knob-on: color,
+    desktop-top: color,
+    desktop-bottom: color,
+    segment-on: color,
+    preview-dock: color,
+    window-tint: color,
+    menu-tint: color,
+    menu-edge: color,
+    menu-shadow: color,
+    menu-secondary-text: color,
+    card-start: color,
+    card-end: color,
+    card-edge: color,
+    slab-start: color,
+    slab-end: color,
+    slab-edge: color,
+    slab-pressed: color,
+    main-start: color,
+    main-end: color,
+    main-edge: color,
+    main-pressed: color,
+    main-text: color,
+    rim-start: color,
+    rim-middle: color,
+    rim-end: color,
+    main-rim-start: color,
+    main-rim-middle: color,
+    main-rim-end: color,
+    menu-rim-start: color,
+    menu-rim-middle: color,
+    menu-rim-end: color,
+    app-tile-start: color,
+    app-tile-end: color,
+    app-tile-edge: color,
+    app-tile-rim-start: color,
+    app-tile-rim-middle: color,
+    app-tile-rim-end: color,
+    app-tile-opposite-start: color,
+    app-tile-opposite-end: color,
+    app-tile-glow: color,
+    chip: color,
+    bud: color,
+    segment-start: color,
+    segment-end: color,
+    ink: color,
+    ink-text: color,
+    switch-on: color,
+    switch-knob-on: color,
+    switch-knob-off: color,
+    switch-knob-edge: color,
+    thumb: color,
+    thumb-edge: color,
+    groove: color,
+    groove-edge: color,
+    field: color,
+    field-edge: color,
+    chosen: color,
+    selection: color,
+    ring: color,
+    scroll-thumb: color,
+    red-words: color,
+}
+
 // The colors as they are now: `dark` runs from 0 (light) to 1 (dark), so switching fades.
+// Apps set the two modes' colors if the user has an accent color of their own.
 export global Colors {
     in-out property <float> dark;
-    out property <color> text: Tokens.dark-text.mix(Tokens.light-text, root.dark);
-    out property <color> secondary-text: Tokens.dark-secondary-text.mix(Tokens.light-secondary-text, root.dark);
-    out property <color> groove-text: Tokens.dark-groove-text.mix(Tokens.light-groove-text, root.dark);
-    out property <color> accent: Tokens.dark-accent.mix(Tokens.light-accent, root.dark);
-    out property <color> glow: Tokens.dark-glow.mix(Tokens.light-glow, root.dark);
-    out property <color> bar-secondary-text: Tokens.dark-bar-secondary-text.mix(Tokens.light-bar-secondary-text, root.dark);
-    out property <color> bar-accent: Tokens.dark-bar-accent.mix(Tokens.light-bar-accent, root.dark);
-    out property <color> bar-glow: Tokens.dark-bar-glow.mix(Tokens.light-bar-glow, root.dark);
-    out property <color> bar-line: Tokens.dark-bar-line.mix(Tokens.light-bar-line, root.dark);
-    out property <color> glass-tint: Tokens.dark-glass-tint.mix(Tokens.light-glass-tint, root.dark);
-    out property <color> solid: Tokens.dark-solid.mix(Tokens.light-solid, root.dark);
-    out property <color> clear-tint: Tokens.dark-clear-tint.mix(Tokens.light-clear-tint, root.dark);
-    out property <color> edge-start: Tokens.dark-edge-start.mix(Tokens.light-edge-start, root.dark);
-    out property <color> edge-middle: Tokens.dark-edge-middle.mix(Tokens.light-edge-middle, root.dark);
-    out property <color> edge-end: Tokens.dark-edge-end.mix(Tokens.light-edge-end, root.dark);
-    out property <color> window-shadow: Tokens.dark-window-shadow.mix(Tokens.light-window-shadow, root.dark);
-    out property <color> line: Tokens.dark-line.mix(Tokens.light-line, root.dark);
-    out property <color> track: Tokens.dark-track.mix(Tokens.light-track, root.dark);
-    out property <color> thin-track: Tokens.dark-thin-track.mix(Tokens.light-thin-track, root.dark);
-    out property <color> thin-fill: Tokens.dark-thin-fill.mix(Tokens.light-thin-fill, root.dark);
-    out property <color> glass-knob: Tokens.dark-glass-knob.mix(Tokens.light-glass-knob, root.dark);
-    out property <color> well: Tokens.dark-well.mix(Tokens.light-well, root.dark);
-    out property <color> on-accent: Tokens.dark-on-accent.mix(Tokens.light-on-accent, root.dark);
-    out property <color> knob: Tokens.dark-knob.mix(Tokens.light-knob, root.dark);
-    out property <color> knob-on: Tokens.dark-knob-on.mix(Tokens.light-knob-on, root.dark);
+    in-out property <Shades> light: {
+        text: Tokens.light-text,
+        secondary-text: Tokens.light-secondary-text,
+        groove-text: Tokens.light-groove-text,
+        accent: Tokens.light-accent,
+        glow: Tokens.light-glow,
+        bar-secondary-text: Tokens.light-bar-secondary-text,
+        bar-accent: Tokens.light-bar-accent,
+        bar-glow: Tokens.light-bar-glow,
+        bar-line: Tokens.light-bar-line,
+        glass-tint: Tokens.light-glass-tint,
+        solid: Tokens.light-solid,
+        clear-tint: Tokens.light-clear-tint,
+        edge-start: Tokens.light-edge-start,
+        edge-middle: Tokens.light-edge-middle,
+        edge-end: Tokens.light-edge-end,
+        window-shadow: Tokens.light-window-shadow,
+        line: Tokens.light-line,
+        track: Tokens.light-track,
+        thin-track: Tokens.light-thin-track,
+        thin-fill: Tokens.light-thin-fill,
+        glass-knob: Tokens.light-glass-knob,
+        well: Tokens.light-well,
+        on-accent: Tokens.light-on-accent,
+        knob: Tokens.light-knob,
+        knob-on: Tokens.light-knob-on,
+        desktop-top: Tokens.light-desktop-top,
+        desktop-bottom: Tokens.light-desktop-bottom,
+        segment-on: Tokens.light-segment-on,
+        preview-dock: Tokens.light-preview-dock,
+        window-tint: Tokens.light-window-tint,
+        menu-tint: Tokens.light-menu-tint,
+        menu-edge: Tokens.light-menu-edge,
+        menu-shadow: Tokens.light-menu-shadow,
+        menu-secondary-text: Tokens.light-menu-secondary-text,
+        card-start: Tokens.light-card-start,
+        card-end: Tokens.light-card-end,
+        card-edge: Tokens.light-card-edge,
+        slab-start: Tokens.light-slab-start,
+        slab-end: Tokens.light-slab-end,
+        slab-edge: Tokens.light-slab-edge,
+        slab-pressed: Tokens.light-slab-pressed,
+        main-start: Tokens.light-main-start,
+        main-end: Tokens.light-main-end,
+        main-edge: Tokens.light-main-edge,
+        main-pressed: Tokens.light-main-pressed,
+        main-text: Tokens.light-main-text,
+        rim-start: Tokens.light-rim-start,
+        rim-middle: Tokens.light-rim-middle,
+        rim-end: Tokens.light-rim-end,
+        main-rim-start: Tokens.light-main-rim-start,
+        main-rim-middle: Tokens.light-main-rim-middle,
+        main-rim-end: Tokens.light-main-rim-end,
+        menu-rim-start: Tokens.light-menu-rim-start,
+        menu-rim-middle: Tokens.light-menu-rim-middle,
+        menu-rim-end: Tokens.light-menu-rim-end,
+        app-tile-start: Tokens.light-app-tile-start,
+        app-tile-end: Tokens.light-app-tile-end,
+        app-tile-edge: Tokens.light-app-tile-edge,
+        app-tile-rim-start: Tokens.light-app-tile-rim-start,
+        app-tile-rim-middle: Tokens.light-app-tile-rim-middle,
+        app-tile-rim-end: Tokens.light-app-tile-rim-end,
+        app-tile-opposite-start: Tokens.light-app-tile-opposite-start,
+        app-tile-opposite-end: Tokens.light-app-tile-opposite-end,
+        app-tile-glow: Tokens.light-app-tile-glow,
+        chip: Tokens.light-chip,
+        bud: Tokens.light-bud,
+        segment-start: Tokens.light-segment-start,
+        segment-end: Tokens.light-segment-end,
+        ink: Tokens.light-ink,
+        ink-text: Tokens.light-ink-text,
+        switch-on: Tokens.light-switch-on,
+        switch-knob-on: Tokens.light-switch-knob-on,
+        switch-knob-off: Tokens.light-switch-knob-off,
+        switch-knob-edge: Tokens.light-switch-knob-edge,
+        thumb: Tokens.light-thumb,
+        thumb-edge: Tokens.light-thumb-edge,
+        groove: Tokens.light-groove,
+        groove-edge: Tokens.light-groove-edge,
+        field: Tokens.light-field,
+        field-edge: Tokens.light-field-edge,
+        chosen: Tokens.light-chosen,
+        selection: Tokens.light-selection,
+        ring: Tokens.light-ring,
+        scroll-thumb: Tokens.light-scroll-thumb,
+        red-words: Tokens.light-red-words,
+    };
+    in-out property <Shades> night: {
+        text: Tokens.dark-text,
+        secondary-text: Tokens.dark-secondary-text,
+        groove-text: Tokens.dark-groove-text,
+        accent: Tokens.dark-accent,
+        glow: Tokens.dark-glow,
+        bar-secondary-text: Tokens.dark-bar-secondary-text,
+        bar-accent: Tokens.dark-bar-accent,
+        bar-glow: Tokens.dark-bar-glow,
+        bar-line: Tokens.dark-bar-line,
+        glass-tint: Tokens.dark-glass-tint,
+        solid: Tokens.dark-solid,
+        clear-tint: Tokens.dark-clear-tint,
+        edge-start: Tokens.dark-edge-start,
+        edge-middle: Tokens.dark-edge-middle,
+        edge-end: Tokens.dark-edge-end,
+        window-shadow: Tokens.dark-window-shadow,
+        line: Tokens.dark-line,
+        track: Tokens.dark-track,
+        thin-track: Tokens.dark-thin-track,
+        thin-fill: Tokens.dark-thin-fill,
+        glass-knob: Tokens.dark-glass-knob,
+        well: Tokens.dark-well,
+        on-accent: Tokens.dark-on-accent,
+        knob: Tokens.dark-knob,
+        knob-on: Tokens.dark-knob-on,
+        desktop-top: Tokens.dark-desktop-top,
+        desktop-bottom: Tokens.dark-desktop-bottom,
+        segment-on: Tokens.dark-segment-on,
+        preview-dock: Tokens.dark-preview-dock,
+        window-tint: Tokens.dark-window-tint,
+        menu-tint: Tokens.dark-menu-tint,
+        menu-edge: Tokens.dark-menu-edge,
+        menu-shadow: Tokens.dark-menu-shadow,
+        menu-secondary-text: Tokens.dark-menu-secondary-text,
+        card-start: Tokens.dark-card-start,
+        card-end: Tokens.dark-card-end,
+        card-edge: Tokens.dark-card-edge,
+        slab-start: Tokens.dark-slab-start,
+        slab-end: Tokens.dark-slab-end,
+        slab-edge: Tokens.dark-slab-edge,
+        slab-pressed: Tokens.dark-slab-pressed,
+        main-start: Tokens.dark-main-start,
+        main-end: Tokens.dark-main-end,
+        main-edge: Tokens.dark-main-edge,
+        main-pressed: Tokens.dark-main-pressed,
+        main-text: Tokens.dark-main-text,
+        rim-start: Tokens.dark-rim-start,
+        rim-middle: Tokens.dark-rim-middle,
+        rim-end: Tokens.dark-rim-end,
+        main-rim-start: Tokens.dark-main-rim-start,
+        main-rim-middle: Tokens.dark-main-rim-middle,
+        main-rim-end: Tokens.dark-main-rim-end,
+        menu-rim-start: Tokens.dark-menu-rim-start,
+        menu-rim-middle: Tokens.dark-menu-rim-middle,
+        menu-rim-end: Tokens.dark-menu-rim-end,
+        app-tile-start: Tokens.dark-app-tile-start,
+        app-tile-end: Tokens.dark-app-tile-end,
+        app-tile-edge: Tokens.dark-app-tile-edge,
+        app-tile-rim-start: Tokens.dark-app-tile-rim-start,
+        app-tile-rim-middle: Tokens.dark-app-tile-rim-middle,
+        app-tile-rim-end: Tokens.dark-app-tile-rim-end,
+        app-tile-opposite-start: Tokens.dark-app-tile-opposite-start,
+        app-tile-opposite-end: Tokens.dark-app-tile-opposite-end,
+        app-tile-glow: Tokens.dark-app-tile-glow,
+        chip: Tokens.dark-chip,
+        bud: Tokens.dark-bud,
+        segment-start: Tokens.dark-segment-start,
+        segment-end: Tokens.dark-segment-end,
+        ink: Tokens.dark-ink,
+        ink-text: Tokens.dark-ink-text,
+        switch-on: Tokens.dark-switch-on,
+        switch-knob-on: Tokens.dark-switch-knob-on,
+        switch-knob-off: Tokens.dark-switch-knob-off,
+        switch-knob-edge: Tokens.dark-switch-knob-edge,
+        thumb: Tokens.dark-thumb,
+        thumb-edge: Tokens.dark-thumb-edge,
+        groove: Tokens.dark-groove,
+        groove-edge: Tokens.dark-groove-edge,
+        field: Tokens.dark-field,
+        field-edge: Tokens.dark-field-edge,
+        chosen: Tokens.dark-chosen,
+        selection: Tokens.dark-selection,
+        ring: Tokens.dark-ring,
+        scroll-thumb: Tokens.dark-scroll-thumb,
+        red-words: Tokens.dark-red-words,
+    };
+    out property <color> text: root.night.text.mix(root.light.text, root.dark);
+    out property <color> secondary-text: root.night.secondary-text.mix(root.light.secondary-text, root.dark);
+    out property <color> groove-text: root.night.groove-text.mix(root.light.groove-text, root.dark);
+    out property <color> accent: root.night.accent.mix(root.light.accent, root.dark);
+    out property <color> glow: root.night.glow.mix(root.light.glow, root.dark);
+    out property <color> bar-secondary-text: root.night.bar-secondary-text.mix(root.light.bar-secondary-text, root.dark);
+    out property <color> bar-accent: root.night.bar-accent.mix(root.light.bar-accent, root.dark);
+    out property <color> bar-glow: root.night.bar-glow.mix(root.light.bar-glow, root.dark);
+    out property <color> bar-line: root.night.bar-line.mix(root.light.bar-line, root.dark);
+    out property <color> glass-tint: root.night.glass-tint.mix(root.light.glass-tint, root.dark);
+    out property <color> solid: root.night.solid.mix(root.light.solid, root.dark);
+    out property <color> clear-tint: root.night.clear-tint.mix(root.light.clear-tint, root.dark);
+    out property <color> edge-start: root.night.edge-start.mix(root.light.edge-start, root.dark);
+    out property <color> edge-middle: root.night.edge-middle.mix(root.light.edge-middle, root.dark);
+    out property <color> edge-end: root.night.edge-end.mix(root.light.edge-end, root.dark);
+    out property <color> window-shadow: root.night.window-shadow.mix(root.light.window-shadow, root.dark);
+    out property <color> line: root.night.line.mix(root.light.line, root.dark);
+    out property <color> track: root.night.track.mix(root.light.track, root.dark);
+    out property <color> thin-track: root.night.thin-track.mix(root.light.thin-track, root.dark);
+    out property <color> thin-fill: root.night.thin-fill.mix(root.light.thin-fill, root.dark);
+    out property <color> glass-knob: root.night.glass-knob.mix(root.light.glass-knob, root.dark);
+    out property <color> well: root.night.well.mix(root.light.well, root.dark);
+    out property <color> on-accent: root.night.on-accent.mix(root.light.on-accent, root.dark);
+    out property <color> knob: root.night.knob.mix(root.light.knob, root.dark);
+    out property <color> knob-on: root.night.knob-on.mix(root.light.knob-on, root.dark);
     out property <color> knob-shadow: Tokens.knob-shadow;
-    out property <color> desktop-top: Tokens.dark-desktop-top.mix(Tokens.light-desktop-top, root.dark);
-    out property <color> desktop-bottom: Tokens.dark-desktop-bottom.mix(Tokens.light-desktop-bottom, root.dark);
-    out property <color> segment-on: Tokens.dark-segment-on.mix(Tokens.light-segment-on, root.dark);
-    out property <color> preview-dock: Tokens.dark-preview-dock.mix(Tokens.light-preview-dock, root.dark);
-    out property <color> window-tint: Tokens.dark-window-tint.mix(Tokens.light-window-tint, root.dark);
-    out property <color> menu-tint: Tokens.dark-menu-tint.mix(Tokens.light-menu-tint, root.dark);
-    out property <color> menu-edge: Tokens.dark-menu-edge.mix(Tokens.light-menu-edge, root.dark);
-    out property <color> menu-shadow: Tokens.dark-menu-shadow.mix(Tokens.light-menu-shadow, root.dark);
-    out property <color> menu-secondary-text: Tokens.dark-menu-secondary-text.mix(Tokens.light-menu-secondary-text, root.dark);
-    out property <color> card-start: Tokens.dark-card-start.mix(Tokens.light-card-start, root.dark);
-    out property <color> card-end: Tokens.dark-card-end.mix(Tokens.light-card-end, root.dark);
-    out property <color> card-edge: Tokens.dark-card-edge.mix(Tokens.light-card-edge, root.dark);
-    out property <color> slab-start: Tokens.dark-slab-start.mix(Tokens.light-slab-start, root.dark);
-    out property <color> slab-end: Tokens.dark-slab-end.mix(Tokens.light-slab-end, root.dark);
-    out property <color> slab-edge: Tokens.dark-slab-edge.mix(Tokens.light-slab-edge, root.dark);
-    out property <color> slab-pressed: Tokens.dark-slab-pressed.mix(Tokens.light-slab-pressed, root.dark);
-    out property <color> main-start: Tokens.dark-main-start.mix(Tokens.light-main-start, root.dark);
-    out property <color> main-end: Tokens.dark-main-end.mix(Tokens.light-main-end, root.dark);
-    out property <color> main-edge: Tokens.dark-main-edge.mix(Tokens.light-main-edge, root.dark);
-    out property <color> main-pressed: Tokens.dark-main-pressed.mix(Tokens.light-main-pressed, root.dark);
-    out property <color> main-text: Tokens.dark-main-text.mix(Tokens.light-main-text, root.dark);
-    out property <color> rim-start: Tokens.dark-rim-start.mix(Tokens.light-rim-start, root.dark);
-    out property <color> rim-middle: Tokens.dark-rim-middle.mix(Tokens.light-rim-middle, root.dark);
-    out property <color> rim-end: Tokens.dark-rim-end.mix(Tokens.light-rim-end, root.dark);
-    out property <color> main-rim-start: Tokens.dark-main-rim-start.mix(Tokens.light-main-rim-start, root.dark);
-    out property <color> main-rim-middle: Tokens.dark-main-rim-middle.mix(Tokens.light-main-rim-middle, root.dark);
-    out property <color> main-rim-end: Tokens.dark-main-rim-end.mix(Tokens.light-main-rim-end, root.dark);
-    out property <color> menu-rim-start: Tokens.dark-menu-rim-start.mix(Tokens.light-menu-rim-start, root.dark);
-    out property <color> menu-rim-middle: Tokens.dark-menu-rim-middle.mix(Tokens.light-menu-rim-middle, root.dark);
-    out property <color> menu-rim-end: Tokens.dark-menu-rim-end.mix(Tokens.light-menu-rim-end, root.dark);
-    out property <color> app-tile-start: Tokens.dark-app-tile-start.mix(Tokens.light-app-tile-start, root.dark);
-    out property <color> app-tile-end: Tokens.dark-app-tile-end.mix(Tokens.light-app-tile-end, root.dark);
-    out property <color> app-tile-edge: Tokens.dark-app-tile-edge.mix(Tokens.light-app-tile-edge, root.dark);
-    out property <color> app-tile-rim-start: Tokens.dark-app-tile-rim-start.mix(Tokens.light-app-tile-rim-start, root.dark);
-    out property <color> app-tile-rim-middle: Tokens.dark-app-tile-rim-middle.mix(Tokens.light-app-tile-rim-middle, root.dark);
-    out property <color> app-tile-rim-end: Tokens.dark-app-tile-rim-end.mix(Tokens.light-app-tile-rim-end, root.dark);
-    out property <color> app-tile-opposite-start: Tokens.dark-app-tile-opposite-start.mix(Tokens.light-app-tile-opposite-start, root.dark);
-    out property <color> app-tile-opposite-end: Tokens.dark-app-tile-opposite-end.mix(Tokens.light-app-tile-opposite-end, root.dark);
-    out property <color> app-tile-glow: Tokens.dark-app-tile-glow.mix(Tokens.light-app-tile-glow, root.dark);
-    out property <color> chip: Tokens.dark-chip.mix(Tokens.light-chip, root.dark);
-    out property <color> bud: Tokens.dark-bud.mix(Tokens.light-bud, root.dark);
-    out property <color> segment-start: Tokens.dark-segment-start.mix(Tokens.light-segment-start, root.dark);
-    out property <color> segment-end: Tokens.dark-segment-end.mix(Tokens.light-segment-end, root.dark);
-    out property <color> ink: Tokens.dark-ink.mix(Tokens.light-ink, root.dark);
-    out property <color> ink-text: Tokens.dark-ink-text.mix(Tokens.light-ink-text, root.dark);
-    out property <color> switch-on: Tokens.dark-switch-on.mix(Tokens.light-switch-on, root.dark);
-    out property <color> switch-knob-on: Tokens.dark-switch-knob-on.mix(Tokens.light-switch-knob-on, root.dark);
-    out property <color> switch-knob-off: Tokens.dark-switch-knob-off.mix(Tokens.light-switch-knob-off, root.dark);
-    out property <color> switch-knob-edge: Tokens.dark-switch-knob-edge.mix(Tokens.light-switch-knob-edge, root.dark);
-    out property <color> thumb: Tokens.dark-thumb.mix(Tokens.light-thumb, root.dark);
-    out property <color> thumb-edge: Tokens.dark-thumb-edge.mix(Tokens.light-thumb-edge, root.dark);
-    out property <color> groove: Tokens.dark-groove.mix(Tokens.light-groove, root.dark);
-    out property <color> groove-edge: Tokens.dark-groove-edge.mix(Tokens.light-groove-edge, root.dark);
-    out property <color> field: Tokens.dark-field.mix(Tokens.light-field, root.dark);
-    out property <color> field-edge: Tokens.dark-field-edge.mix(Tokens.light-field-edge, root.dark);
-    out property <color> chosen: Tokens.dark-chosen.mix(Tokens.light-chosen, root.dark);
-    out property <color> selection: Tokens.dark-selection.mix(Tokens.light-selection, root.dark);
-    out property <color> ring: Tokens.dark-ring.mix(Tokens.light-ring, root.dark);
-    out property <color> scroll-thumb: Tokens.dark-scroll-thumb.mix(Tokens.light-scroll-thumb, root.dark);
-    out property <color> red-words: Tokens.dark-red-words.mix(Tokens.light-red-words, root.dark);
+    out property <color> desktop-top: root.night.desktop-top.mix(root.light.desktop-top, root.dark);
+    out property <color> desktop-bottom: root.night.desktop-bottom.mix(root.light.desktop-bottom, root.dark);
+    out property <color> segment-on: root.night.segment-on.mix(root.light.segment-on, root.dark);
+    out property <color> preview-dock: root.night.preview-dock.mix(root.light.preview-dock, root.dark);
+    out property <color> window-tint: root.night.window-tint.mix(root.light.window-tint, root.dark);
+    out property <color> menu-tint: root.night.menu-tint.mix(root.light.menu-tint, root.dark);
+    out property <color> menu-edge: root.night.menu-edge.mix(root.light.menu-edge, root.dark);
+    out property <color> menu-shadow: root.night.menu-shadow.mix(root.light.menu-shadow, root.dark);
+    out property <color> menu-secondary-text: root.night.menu-secondary-text.mix(root.light.menu-secondary-text, root.dark);
+    out property <color> card-start: root.night.card-start.mix(root.light.card-start, root.dark);
+    out property <color> card-end: root.night.card-end.mix(root.light.card-end, root.dark);
+    out property <color> card-edge: root.night.card-edge.mix(root.light.card-edge, root.dark);
+    out property <color> slab-start: root.night.slab-start.mix(root.light.slab-start, root.dark);
+    out property <color> slab-end: root.night.slab-end.mix(root.light.slab-end, root.dark);
+    out property <color> slab-edge: root.night.slab-edge.mix(root.light.slab-edge, root.dark);
+    out property <color> slab-pressed: root.night.slab-pressed.mix(root.light.slab-pressed, root.dark);
+    out property <color> main-start: root.night.main-start.mix(root.light.main-start, root.dark);
+    out property <color> main-end: root.night.main-end.mix(root.light.main-end, root.dark);
+    out property <color> main-edge: root.night.main-edge.mix(root.light.main-edge, root.dark);
+    out property <color> main-pressed: root.night.main-pressed.mix(root.light.main-pressed, root.dark);
+    out property <color> main-text: root.night.main-text.mix(root.light.main-text, root.dark);
+    out property <color> rim-start: root.night.rim-start.mix(root.light.rim-start, root.dark);
+    out property <color> rim-middle: root.night.rim-middle.mix(root.light.rim-middle, root.dark);
+    out property <color> rim-end: root.night.rim-end.mix(root.light.rim-end, root.dark);
+    out property <color> main-rim-start: root.night.main-rim-start.mix(root.light.main-rim-start, root.dark);
+    out property <color> main-rim-middle: root.night.main-rim-middle.mix(root.light.main-rim-middle, root.dark);
+    out property <color> main-rim-end: root.night.main-rim-end.mix(root.light.main-rim-end, root.dark);
+    out property <color> menu-rim-start: root.night.menu-rim-start.mix(root.light.menu-rim-start, root.dark);
+    out property <color> menu-rim-middle: root.night.menu-rim-middle.mix(root.light.menu-rim-middle, root.dark);
+    out property <color> menu-rim-end: root.night.menu-rim-end.mix(root.light.menu-rim-end, root.dark);
+    out property <color> app-tile-start: root.night.app-tile-start.mix(root.light.app-tile-start, root.dark);
+    out property <color> app-tile-end: root.night.app-tile-end.mix(root.light.app-tile-end, root.dark);
+    out property <color> app-tile-edge: root.night.app-tile-edge.mix(root.light.app-tile-edge, root.dark);
+    out property <color> app-tile-rim-start: root.night.app-tile-rim-start.mix(root.light.app-tile-rim-start, root.dark);
+    out property <color> app-tile-rim-middle: root.night.app-tile-rim-middle.mix(root.light.app-tile-rim-middle, root.dark);
+    out property <color> app-tile-rim-end: root.night.app-tile-rim-end.mix(root.light.app-tile-rim-end, root.dark);
+    out property <color> app-tile-opposite-start: root.night.app-tile-opposite-start.mix(root.light.app-tile-opposite-start, root.dark);
+    out property <color> app-tile-opposite-end: root.night.app-tile-opposite-end.mix(root.light.app-tile-opposite-end, root.dark);
+    out property <color> app-tile-glow: root.night.app-tile-glow.mix(root.light.app-tile-glow, root.dark);
+    out property <color> chip: root.night.chip.mix(root.light.chip, root.dark);
+    out property <color> bud: root.night.bud.mix(root.light.bud, root.dark);
+    out property <color> segment-start: root.night.segment-start.mix(root.light.segment-start, root.dark);
+    out property <color> segment-end: root.night.segment-end.mix(root.light.segment-end, root.dark);
+    out property <color> ink: root.night.ink.mix(root.light.ink, root.dark);
+    out property <color> ink-text: root.night.ink-text.mix(root.light.ink-text, root.dark);
+    out property <color> switch-on: root.night.switch-on.mix(root.light.switch-on, root.dark);
+    out property <color> switch-knob-on: root.night.switch-knob-on.mix(root.light.switch-knob-on, root.dark);
+    out property <color> switch-knob-off: root.night.switch-knob-off.mix(root.light.switch-knob-off, root.dark);
+    out property <color> switch-knob-edge: root.night.switch-knob-edge.mix(root.light.switch-knob-edge, root.dark);
+    out property <color> thumb: root.night.thumb.mix(root.light.thumb, root.dark);
+    out property <color> thumb-edge: root.night.thumb-edge.mix(root.light.thumb-edge, root.dark);
+    out property <color> groove: root.night.groove.mix(root.light.groove, root.dark);
+    out property <color> groove-edge: root.night.groove-edge.mix(root.light.groove-edge, root.dark);
+    out property <color> field: root.night.field.mix(root.light.field, root.dark);
+    out property <color> field-edge: root.night.field-edge.mix(root.light.field-edge, root.dark);
+    out property <color> chosen: root.night.chosen.mix(root.light.chosen, root.dark);
+    out property <color> selection: root.night.selection.mix(root.light.selection, root.dark);
+    out property <color> ring: root.night.ring.mix(root.light.ring, root.dark);
+    out property <color> scroll-thumb: root.night.scroll-thumb.mix(root.light.scroll-thumb, root.dark);
+    out property <color> red-words: root.night.red-words.mix(root.light.red-words, root.dark);
     out property <color> status-red: Tokens.status-red;
     out property <color> status-yellow: Tokens.status-yellow;
     out property <color> status-green: Tokens.status-green;

@@ -9,5 +9,7 @@ rust-version = "1.88"
 license = "GPL-3.0-or-later"
 publish = false
 
-# No dependencies, on purpose: the compositor, the shell and apps all build with it.
+# Nothing it always needs, on purpose: the compositor, the shell and apps all build with it.
 [dependencies]
+# For programs that keep the accent color in a file.
+serde = { version = "1", optional = true }

@@ -129,9 +129,10 @@ impl Panel {
     }
 
     pub fn update(&mut self, size: Size<f64, Logical>, scale: f64, look: Porcelain, blur: Blur) {
-        let palette = palette(look);
+        let palette = look.palette();
         let corners = CornerRadius::from(radius::CARD as f32);
-        self.glass.update_config(look.blur(blur));
+        // The clearer glass of windows.
+        self.glass.update_config(look.blur(blur).window());
         self.glass.update_render_elements(
             corners,
             EffectConfig {
@@ -144,7 +145,7 @@ impl Panel {
         let tint = if look.reduce_transparency {
             palette.solid
         } else {
-            palette.glass_tint
+            palette.window_tint
         };
         fill(&mut self.tint, size, color(tint), radius::CARD, scale);
         self.frame
@@ -196,14 +197,6 @@ impl Panel {
             .render(ctx.as_gles(), None, params, xray_pos, &mut |elem| {
                 push(elem.into())
             });
-    }
-}
-
-pub fn palette(look: Porcelain) -> &'static theme::Palette {
-    if look.dark_mode {
-        &theme::DARK
-    } else {
-        &theme::LIGHT
     }
 }
 
