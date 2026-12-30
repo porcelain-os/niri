@@ -23,6 +23,7 @@ mod porcelain_stacking;
 mod porcelain_title_bars;
 // Porcelain: glass.
 mod porcelain_glass;
+mod porcelain_new_windows;
 mod porcelain_popup_glass;
 mod remove_output;
 mod transactions;

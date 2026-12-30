@@ -558,9 +558,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
             }
         }
 
-        let pos = self.stored_or_default_tile_pos(&tile).unwrap_or_else(|| {
-            center_preferring_top_left_in_area(self.working_area, tile.tile_size())
-        });
+        let pos = self
+            .stored_or_default_tile_pos(&tile)
+            .unwrap_or_else(|| self.free_pos(tile.tile_size()));
 
         let mut data = Data::new(self.working_area, self.pos_area(), &tile, pos);
         // Porcelain: a tile placed right above another one stays on the same side of the maximized
@@ -570,6 +570,29 @@ impl<W: LayoutElement> FloatingSpace<W> {
         self.tiles.insert(idx, tile);
 
         self.bring_up_descendants_of(idx);
+    }
+
+    /// Porcelain: where a new window goes. In the middle, but not exactly over another one: a
+    /// title bar further down and to the right, so that both can be seen.
+    fn free_pos(&self, size: Size<f64, Logical>) -> Point<f64, Logical> {
+        const STEP: f64 = theme::title_bar::HEIGHT;
+        let middle = center_preferring_top_left_in_area(self.working_area, size);
+        let taken = |pos: Point<f64, Logical>| {
+            zip(&self.tiles, &self.data).any(|(tile, data)| {
+                let away = data.logical_pos - pos;
+                let near = away.x.abs() < STEP / 2. && away.y.abs() < STEP / 2.;
+                near && !tile.window().is_minimized()
+            })
+        };
+        let last = self.working_area.loc + self.working_area.size.to_point() - size.to_point();
+        let mut pos = middle;
+        while taken(pos) {
+            pos += Point::from((STEP, STEP));
+            if pos.x > last.x || pos.y > last.y {
+                return middle;
+            }
+        }
+        pos
     }
 
     pub fn add_tile_above(&mut self, above: &W::Id, mut tile: Tile<W>, activate: bool) {
