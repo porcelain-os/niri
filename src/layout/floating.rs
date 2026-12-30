@@ -99,7 +99,7 @@ struct Data {
     working_area: Rectangle<f64, Logical>,
 
     /// Area that `pos` is relative to: the working area, or with Porcelain the whole output, so
-    /// windows stay put when the top bar and the dock give up or take back their space.
+    /// windows stay put when the top bar or the dock comes or goes.
     pos_area: Rectangle<f64, Logical>,
 
     /// Porcelain: how much of the top of the tile must stay reachable (its title bar).
@@ -1723,9 +1723,9 @@ fn compute_toplevel_bounds(
 
 /// The area that floating positions are fractions of.
 ///
-/// Porcelain: the whole output, so windows don't shift when the top bar and the dock give up their
-/// space for a maximized window and take it back afterwards (the working area changes, the output
-/// doesn't), and an unmaximized window comes back exactly where it was. Upstream: the working area.
+/// Porcelain: the whole output, so windows don't shift when the top bar or the dock comes or goes
+/// (the working area changes, the output doesn't), and an unmaximized window comes back exactly
+/// where it was. Upstream: the working area.
 fn pos_area(
     options: &Options,
     view_size: Size<f64, Logical>,

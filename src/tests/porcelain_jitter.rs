@@ -1,9 +1,7 @@
 //! Porcelain: maximizing, unmaximizing and minimizing move windows smoothly, frame by frame.
 //!
-//! The scene is the real desktop: a top bar and a dock that reserve their space and give it up
-//! while a window is maximized (as porcelain-shell does, some frames after niri reports the
-//! maximized window), Porcelain's animation settings, and apps that take from one to many frames to
-//! redraw at a new size.
+//! The scene is the real desktop: a top bar and a dock that reserve their space, Porcelain's
+//! animation settings, and apps that take from one to many frames to redraw at a new size.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -15,6 +13,7 @@ use smithay::backend::renderer::damage::OutputDamageTracker;
 use smithay::backend::renderer::gles::GlesTexture;
 use smithay::backend::renderer::{Bind as _, Color32F, ExportMem as _, Offscreen as _};
 use smithay::desktop::Window;
+use smithay::output::Scale as OutputScale;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::client::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::Anchor;
 use smithay::utils::{Buffer, Logical, Point, Rectangle, Size, Transform};
@@ -32,7 +31,6 @@ const DOCK: i32 = 60;
 pub(super) struct Scene {
     pub f: Fixture,
     shell: ClientId,
-    bar: WlSurface,
     dock: WlSurface,
     pub apps: Vec<App>,
     time: Duration,
@@ -77,7 +75,7 @@ impl Scene {
         f.add_output(1, (1920, 1080));
 
         let shell = f.add_client();
-        let bar = add_layer(
+        add_layer(
             &mut f,
             shell,
             LayerConfigureProps {
@@ -105,7 +103,6 @@ impl Scene {
         Self {
             f,
             shell,
-            bar,
             dock,
             apps: Vec::new(),
             time: Duration::from_secs(10),
@@ -165,18 +162,16 @@ impl Scene {
         mapped
     }
 
-    /// What porcelain-shell does when a maximized window appears or goes: the bar and the dock
-    /// give up (or take back) their reserved space.
-    fn shell_reserves(&mut self, reserve: bool) {
+    /// The dock goes away and gives up its space, as when porcelain-shell starts again, or comes
+    /// back.
+    fn dock_reserves(&mut self, reserve: bool) {
         let f = &mut self.f;
-        for (surface, zone) in [(&self.bar, BAR), (&self.dock, DOCK)] {
-            let layer = f.client(self.shell).layer(surface);
-            layer.set_configure_props(LayerConfigureProps {
-                exclusive_zone: Some(if reserve { zone } else { 0 }),
-                ..Default::default()
-            });
-            layer.commit();
-        }
+        let layer = f.client(self.shell).layer(&self.dock);
+        layer.set_configure_props(LayerConfigureProps {
+            exclusive_zone: Some(if reserve { DOCK } else { 0 }),
+            ..Default::default()
+        });
+        layer.commit();
         f.double_roundtrip(self.shell);
     }
 
@@ -343,25 +338,13 @@ impl Track {
     }
 }
 
-/// Runs `frames` frames, the shell reacting `shell_lag` frames in (if at all), and records `a` and
-/// `b`.
-fn run(
-    scene: &mut Scene,
-    a: &Window,
-    b: &Window,
-    frames: usize,
-    shell: Option<(usize, bool)>,
-) -> (Track, Track) {
+/// Runs `frames` frames and records `a` and `b`.
+fn run(scene: &mut Scene, a: &Window, b: &Window, frames: usize) -> (Track, Track) {
     let mut ta = Track::default();
     let mut tb = Track::default();
     ta.frames.push(scene.drawn(a));
     tb.frames.push(scene.drawn(b));
-    for i in 1..=frames {
-        if let Some((lag, reserve)) = shell {
-            if i == lag {
-                scene.shell_reserves(reserve);
-            }
-        }
+    for _ in 0..frames {
         scene.frame();
         ta.frames.push(scene.drawn(a));
         tb.frames.push(scene.drawn(b));
@@ -399,9 +382,16 @@ pub(super) fn scene_with_two_windows() -> (Scene, Window, Window) {
     (scene, a, b)
 }
 
-/// How many frames the app takes to redraw, and after how many the shell gives up (or takes back)
-/// its space. At 60 Hz, 8 frames are 133 ms and 20 are 333 ms: a heavy app on a slow laptop.
-const SPEEDS: [(usize, usize); 7] = [(0, 1), (0, 6), (2, 3), (3, 1), (8, 1), (8, 12), (20, 3)];
+/// How many frames the app takes to redraw. At 60 Hz, 8 frames are 133 ms and 20 are 333 ms: a
+/// heavy app on a slow laptop.
+const SPEEDS: [usize; 5] = [0, 2, 3, 8, 20];
+
+/// Where a maximized window is: between the top bar and the dock, 2 px from both and from the
+/// sides.
+fn filled() -> Rectangle<f64, Logical> {
+    let bottom = 1080 - 12 - DOCK;
+    Rectangle::new((2, BAR + 2).into(), (1920 - 4, bottom - BAR - 4).into()).to_f64()
+}
 
 /// Runs every movement and returns the frame tables and any jitter found.
 fn measure_all() -> (String, Vec<String>) {
@@ -413,43 +403,43 @@ fn measure_all() -> (String, Vec<String>) {
         problems.extend(found.into_iter().map(|p| format!("{what}: {p}")));
     };
 
-    for (app, shell) in SPEEDS {
-        let how = format!("the app takes {app} frames, the shell {shell}");
+    for app in SPEEDS {
+        let how = format!("the app takes {app} frames");
         let (mut scene, a, b) = scene_with_two_windows();
         scene.app(&a).lag = app;
         scene.f.niri().layout.toggle_maximized(&a);
-        let (ta, tb) = run(&mut scene, &a, &b, 50, Some((shell, false)));
+        let (ta, tb) = run(&mut scene, &a, &b, 50);
         add(&format!("maximize, {how}"), &ta, &tb);
         scene.f.niri().layout.toggle_maximized(&a);
-        let (ta, tb) = run(&mut scene, &a, &b, 50, Some((shell, true)));
+        let (ta, tb) = run(&mut scene, &a, &b, 50);
         add(&format!("unmaximize, {how}"), &ta, &tb);
 
         scene.f.niri().layout.toggle_maximized(&a);
-        run(&mut scene, &a, &b, 50, Some((shell, false)));
+        run(&mut scene, &a, &b, 50);
         scene.f.niri().layout.minimize_window(&a);
-        let (ta, tb) = run(&mut scene, &a, &b, 50, Some((shell, true)));
+        let (ta, tb) = run(&mut scene, &a, &b, 50);
         add(&format!("minimize a maximized window, {how}"), &ta, &tb);
     }
 
     let (mut scene, a, b) = scene_with_two_windows();
     scene.f.niri().layout.minimize_window(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
+    let (ta, tb) = run(&mut scene, &a, &b, 24);
     add("minimize", &ta, &tb);
     scene.f.niri().layout.activate_window(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
+    let (ta, tb) = run(&mut scene, &a, &b, 24);
     add("restore from minimized", &ta, &tb);
 
     // The other window is already maximized.
     let (mut scene, a, b) = scene_with_two_windows();
     scene.f.niri().layout.toggle_maximized(&b);
-    run(&mut scene, &a, &b, 50, Some((3, false)));
+    run(&mut scene, &a, &b, 50);
     scene.f.niri().layout.activate_window(&a);
-    run(&mut scene, &a, &b, 24, None);
+    run(&mut scene, &a, &b, 24);
     scene.f.niri().layout.toggle_maximized(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
+    let (ta, tb) = run(&mut scene, &a, &b, 24);
     add("maximize over a maximized window", &ta, &tb);
     scene.f.niri().layout.toggle_maximized(&a);
-    let (ta, tb) = run(&mut scene, &a, &b, 24, None);
+    let (ta, tb) = run(&mut scene, &a, &b, 24);
     add("unmaximize over a maximized window", &ta, &tb);
 
     (log, problems)
@@ -461,8 +451,7 @@ fn maximize_unmaximize_and_minimize_move_smoothly() {
     assert!(problems.is_empty(), "{}\n{log}", problems.join("\n"));
 }
 
-/// The app is asked for the whole screen right away, not first for the space between the top bar
-/// and the dock: one redraw, one glide.
+/// The app is asked for its new size once: one redraw, one glide.
 #[test]
 fn maximizing_asks_the_app_for_one_size() {
     let (mut scene, a, b) = scene_with_two_windows();
@@ -480,8 +469,67 @@ fn maximizing_asks_the_app_for_one_size() {
     };
     let before = sizes(&mut scene).len();
     scene.f.niri().layout.toggle_maximized(&a);
-    run(&mut scene, &a, &b, 30, Some((6, false)));
-    assert_eq!(sizes(&mut scene)[before..], [(1920, 1080 - 36)]);
+    run(&mut scene, &a, &b, 30);
+    assert_eq!(sizes(&mut scene)[before..], [(1916, 974 - 36)]);
+}
+
+/// The top bar and the dock stay in view, with the same gap on all sides, in whole pixels of the
+/// screen.
+#[test]
+fn a_maximized_window_leaves_a_thin_gap() {
+    for (scale, gap) in [(1., 2.), (1.25, 2.), (1.5, 3.), (2., 4.)] {
+        let (mut scene, a, b) = scene_with_two_windows();
+        let output = scene.f.niri_output(1);
+        output.change_current_state(None, None, Some(OutputScale::Fractional(scale)), None);
+        scene.f.niri().output_resized(&output);
+        scene.f.double_roundtrip(scene.shell);
+        run(&mut scene, &a, &b, 30);
+        scene.f.niri().layout.toggle_maximized(&a);
+        run(&mut scene, &a, &b, 30);
+
+        let r = scene.drawn(&a).unwrap();
+        let end = r.loc + r.size;
+        let (w, h) = (1920., 1080.);
+        let dock = ((h / scale - f64::from(12 + DOCK)) * scale).round();
+        let gaps = [
+            r.loc.x * scale,
+            r.loc.y * scale - (f64::from(BAR) * scale).round(),
+            w - end.x * scale,
+            dock - end.y * scale,
+        ];
+        // The left and the top are exact. The window's size is in whole logical pixels, so the
+        // other two can be off by less than one of those.
+        assert_eq!(
+            [gaps[0].round(), gaps[1].round()],
+            [gap; 2],
+            "{scale}: {gaps:?}"
+        );
+        assert!(
+            gaps.iter()
+                .all(|g| *g > 0. && (g - gap).abs() <= scale / 2. + 0.01),
+            "{scale}: {gaps:?}"
+        );
+    }
+}
+
+/// When the dock goes away or comes back, a maximized window glides into its new place.
+#[test]
+fn a_maximized_window_follows_the_dock() {
+    let (mut scene, a, b) = scene_with_two_windows();
+    scene.f.niri().layout.toggle_maximized(&a);
+    run(&mut scene, &a, &b, 30);
+    assert_eq!(scene.drawn(&a).unwrap(), filled());
+
+    for (reserve, more) in [(false, f64::from(DOCK)), (true, 0.)] {
+        scene.dock_reserves(reserve);
+        let (ta, tb) = run(&mut scene, &a, &b, 40);
+        let (log, problems) = report("the dock's space changes", &ta, &tb);
+        assert!(problems.is_empty(), "{log}");
+        let r = scene.drawn(&a).unwrap();
+        assert_eq!(r.loc, filled().loc);
+        assert!((r.size.h - filled().size.h - more).abs() <= 12., "{r:?}");
+    }
+    assert_eq!(scene.drawn(&a).unwrap(), filled());
 }
 
 /// Changing one's mind in the middle: the window turns around, without going anywhere else.
@@ -492,16 +540,15 @@ fn unmaximizing_in_the_middle_turns_around() {
         let small = scene.drawn(&a).unwrap();
         scene.app(&a).lag = lag;
         scene.f.niri().layout.toggle_maximized(&a);
-        run(&mut scene, &a, &b, lag + 5, None);
+        run(&mut scene, &a, &b, lag + 5);
         let middle = scene.drawn(&a).unwrap();
-        assert!(small.size.w < middle.size.w && middle.size.w < 1920.);
+        assert!(small.size.w < middle.size.w && middle.size.w < filled().size.w);
 
         scene.f.niri().layout.toggle_maximized(&a);
-        let (t, _) = run(&mut scene, &a, &b, 60, None);
-        let screen = Rectangle::from_size((1920., 1080.).into());
+        let (t, _) = run(&mut scene, &a, &b, 60);
         for r in t.frames.iter().flatten() {
             assert!(
-                r.contains_rect(small) && screen.contains_rect(*r),
+                r.contains_rect(small) && filled().contains_rect(*r),
                 "lag {lag}: {r:?}\n{}",
                 t.table("A")
             );
@@ -528,7 +575,7 @@ fn the_window_is_solid_up_to_its_moving_edges() {
         scene.app(&a).color = Some(color);
         for _ in 0..2 {
             scene.f.niri().layout.toggle_maximized(&a);
-            run(&mut scene, &a, &b, 30, None);
+            run(&mut scene, &a, &b, 30);
         }
 
         let r = scene.drawn(&a).unwrap().to_i32_round::<i32>();
@@ -552,7 +599,7 @@ fn the_window_is_solid_up_to_its_moving_edges() {
                 }
                 scene.frame();
             }
-            run(&mut scene, &a, &b, 10, None);
+            run(&mut scene, &a, &b, 10);
         }
     }
 }
@@ -567,12 +614,11 @@ fn reduce_motion_maximizes_in_one_step() {
     let small = scene.drawn(&a).unwrap();
     scene.app(&a).lag = 8;
     scene.f.niri().layout.toggle_maximized(&a);
-    let (t, _) = run(&mut scene, &a, &b, 30, None);
-    let screen = Rectangle::from_size((1920., 1080.).into());
+    let (t, _) = run(&mut scene, &a, &b, 30);
     for r in t.frames.iter().flatten() {
-        assert!(*r == small || *r == screen, "{r:?}\n{}", t.table("A"));
+        assert!(*r == small || *r == filled(), "{r:?}\n{}", t.table("A"));
     }
-    assert_eq!(scene.drawn(&a).unwrap(), screen);
+    assert_eq!(scene.drawn(&a).unwrap(), filled());
 }
 
 /// Dragging an edge: it follows the pointer as fast as the app redraws, and the opposite edges

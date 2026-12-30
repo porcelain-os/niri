@@ -122,6 +122,10 @@ install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/n
 %{zsh_completions_dir}/_niri
 
 %changelog
+* Wed Dec 30 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-22.porcelain
+- A maximized window takes the room between the top bar and the dock, which stay in view, with a gap
+  of 2 px around it
+
 * Wed Dec 30 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-21.porcelain
 - A new window opens a title bar further down and to the right if another one is already there
 
