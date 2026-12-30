@@ -64,13 +64,11 @@ export global Tokens {
     out property <color> dark-desktop-top: #1c1d22ff;
     out property <color> light-desktop-bottom: #eef2f8ff;
     out property <color> dark-desktop-bottom: #08080aff;
-    out property <color> light-segment-on: #ffffffff;
-    out property <color> dark-segment-on: #ffffff2e;
     out property <color> light-preview-dock: #ffffffb3;
     out property <color> dark-preview-dock: #ffffff26;
     out property <color> light-window-tint: #f7fafc70;
     out property <color> dark-window-tint: #ffffff14;
-    out property <color> light-menu-tint: #f5f9fb8c;
+    out property <color> light-menu-tint: #f5f9fb4d;
     out property <color> dark-menu-tint: #ffffff12;
     out property <color> light-menu-edge: #20384821;
     out property <color> dark-menu-edge: #00000047;
@@ -211,9 +209,9 @@ export global Tokens {
     out property <float> window-glass-dark-saturation: 1.8;
     out property <float> window-glass-dark-noise: 0.02;
     out property <length> menu-glass-blur: 22px;
-    out property <float> menu-glass-light-saturation: 2.6;
-    out property <float> menu-glass-light-contrast: 0.35;
-    out property <float> menu-glass-light-brightness: 1.45;
+    out property <float> menu-glass-light-saturation: 3;
+    out property <float> menu-glass-light-contrast: 0.18;
+    out property <float> menu-glass-light-brightness: 1.55;
     out property <float> menu-glass-dark-saturation: 1.9;
     out property <float> menu-glass-dark-contrast: 0.55;
     out property <float> menu-glass-dark-brightness: 0.46;
@@ -374,7 +372,6 @@ export global Tokens {
     out property <length> dock-gap: 6px;
     out property <length> dock-separator-height: 28px;
     out property <length> dock-tile-icon: 24px;
-    out property <length> dock-app-icon: 32px;
     out property <length> dock-logo: 28px;
     out property <length> dock-running-dot: 3px;
     out property <length> dock-running-dot-bottom: 2px;
@@ -407,7 +404,6 @@ export global Tokens {
     out property <length> search-row-icon: 16px;
     out property <length> search-row-gap: 12px;
     out property <length> search-best-height: 60px;
-    out property <length> search-best-icon: 24px;
     out property <length> search-empty-padding: 14px;
     out property <int> search-max-rows: 8;
     out property <duration> search-row-fade: 150ms;
@@ -429,12 +425,10 @@ export global Tokens {
     out property <length> settings-tall-row-height: 60px;
     out property <length> settings-fact-row-height: 42px;
     out property <length> settings-item-gap: 12px;
-    out property <length> settings-line-gap: 3px;
     out property <length> settings-small-icon: 14px;
     out property <length> settings-small-icon-gap: 6px;
     out property <length> settings-preview-height: 126px;
     out property <length> settings-preview-gap: 18px;
-    out property <length> settings-preview-ring: 3px;
     out property <length> settings-preview-bar: 6px;
     out property <length> settings-preview-window-top: 24px;
     out property <float> settings-preview-window-width: 0.52;
@@ -466,7 +460,6 @@ export global Tokens {
     out property <length> control-ring-width: 3px;
     out property <duration> control-slide: 220ms;
     out property <float> control-press-scale: 0.97;
-    out property <duration> control-press-time: 60ms;
     out property <length> control-text: 13px;
     out property <length> control-code-text: 19px;
     out property <length> control-tiny-text: 11px;
@@ -539,7 +532,6 @@ export global Tokens {
     out property <length> list-key-padding: 7px;
     out property <length> list-tree-arrow: 20px;
     out property <length> list-avatar: 30px;
-    out property <int> list-table-first: 2;
     out property <length> list-menu-narrowest: 180px;
     out property <duration> list-inner-open: 120ms;
     out property <duration> list-inner-switch: 220ms;
@@ -720,7 +712,6 @@ export struct Shades {
     knob-on: color,
     desktop-top: color,
     desktop-bottom: color,
-    segment-on: color,
     preview-dock: color,
     window-tint: color,
     menu-tint: color,
@@ -812,7 +803,6 @@ export global Colors {
         knob-on: Tokens.light-knob-on,
         desktop-top: Tokens.light-desktop-top,
         desktop-bottom: Tokens.light-desktop-bottom,
-        segment-on: Tokens.light-segment-on,
         preview-dock: Tokens.light-preview-dock,
         window-tint: Tokens.light-window-tint,
         menu-tint: Tokens.light-menu-tint,
@@ -899,7 +889,6 @@ export global Colors {
         knob-on: Tokens.dark-knob-on,
         desktop-top: Tokens.dark-desktop-top,
         desktop-bottom: Tokens.dark-desktop-bottom,
-        segment-on: Tokens.dark-segment-on,
         preview-dock: Tokens.dark-preview-dock,
         window-tint: Tokens.dark-window-tint,
         menu-tint: Tokens.dark-menu-tint,
@@ -986,7 +975,6 @@ export global Colors {
     out property <color> knob-shadow: Tokens.knob-shadow;
     out property <color> desktop-top: root.night.desktop-top.mix(root.light.desktop-top, root.dark);
     out property <color> desktop-bottom: root.night.desktop-bottom.mix(root.light.desktop-bottom, root.dark);
-    out property <color> segment-on: root.night.segment-on.mix(root.light.segment-on, root.dark);
     out property <color> preview-dock: root.night.preview-dock.mix(root.light.preview-dock, root.dark);
     out property <color> window-tint: root.night.window-tint.mix(root.light.window-tint, root.dark);
     out property <color> menu-tint: root.night.menu-tint.mix(root.light.menu-tint, root.dark);

@@ -94,8 +94,6 @@ pub struct Palette {
     pub desktop_top: crate::Color,
     /// The bottom of the desktop's background gradient, and niri's base color behind the wallpaper.
     pub desktop_bottom: crate::Color,
-    /// The chosen one of a row of choices in Settings (100%, 125%...), on color.track.
-    pub segment_on: crate::Color,
     /// The dock in Settings' small pictures of light and dark mode.
     pub preview_dock: crate::Color,
     /// A window's own tint, title bar included: thinner than color.glass-tint in light mode, so that the
@@ -263,10 +261,9 @@ pub const LIGHT: Palette = Palette {
     knob_shadow: crate::Color::hex(0x000000).with_alpha(0.18),
     desktop_top: crate::Color::hex(0xFBFCFD),
     desktop_bottom: crate::Color::hex(0xEEF2F8),
-    segment_on: crate::Color::hex(0xFFFFFF),
     preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.7),
     window_tint: crate::Color::hex(0xF7FAFC).with_alpha(0.44),
-    menu_tint: crate::Color::hex(0xF5F9FB).with_alpha(0.55),
+    menu_tint: crate::Color::hex(0xF5F9FB).with_alpha(0.3),
     menu_edge: crate::Color::hex(0x203848).with_alpha(0.13),
     menu_shadow: crate::Color::hex(0x1E3042).with_alpha(0.17),
     menu_secondary_text: crate::Color::hex(0x3D4E5C),
@@ -356,7 +353,6 @@ pub const DARK: Palette = Palette {
     knob_shadow: crate::Color::hex(0x000000).with_alpha(0.18),
     desktop_top: crate::Color::hex(0x1C1D22),
     desktop_bottom: crate::Color::hex(0x08080A),
-    segment_on: crate::Color::hex(0xFFFFFF).with_alpha(0.18),
     preview_dock: crate::Color::hex(0xFFFFFF).with_alpha(0.15),
     window_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.08),
     menu_tint: crate::Color::hex(0xFFFFFF).with_alpha(0.07),
@@ -449,7 +445,6 @@ pub(crate) const fn mix_palettes(a: &Palette, b: &Palette, t: f32) -> Palette {
         knob_shadow: a.knob_shadow.mix(b.knob_shadow, t),
         desktop_top: a.desktop_top.mix(b.desktop_top, t),
         desktop_bottom: a.desktop_bottom.mix(b.desktop_bottom, t),
-        segment_on: a.segment_on.mix(b.segment_on, t),
         preview_dock: a.preview_dock.mix(b.preview_dock, t),
         window_tint: a.window_tint.mix(b.window_tint, t),
         menu_tint: a.menu_tint.mix(b.menu_tint, t),
@@ -545,7 +540,6 @@ impl Palette {
             knob_shadow: to(self.knob_shadow),
             desktop_top: to(self.desktop_top),
             desktop_bottom: to(self.desktop_bottom),
-            segment_on: to(self.segment_on),
             preview_dock: to(self.preview_dock),
             window_tint: to(self.window_tint),
             menu_tint: to(self.menu_tint),
@@ -610,7 +604,7 @@ impl Palette {
     }
 
     /// The colors with their names in tokens.css, which start with `--color-` there.
-    pub fn named(&self) -> [(&'static str, crate::Color); 89] {
+    pub fn named(&self) -> [(&'static str, crate::Color); 88] {
         [
             ("text", self.text),
             ("secondary-text", self.secondary_text),
@@ -640,7 +634,6 @@ impl Palette {
             ("knob-shadow", self.knob_shadow),
             ("desktop-top", self.desktop_top),
             ("desktop-bottom", self.desktop_bottom),
-            ("segment-on", self.segment_on),
             ("preview-dock", self.preview_dock),
             ("window-tint", self.window_tint),
             ("menu-tint", self.menu_tint),
@@ -740,7 +733,6 @@ macro_rules! shades {
             knob_on: color(palette.knob_on),
             desktop_top: color(palette.desktop_top),
             desktop_bottom: color(palette.desktop_bottom),
-            segment_on: color(palette.segment_on),
             preview_dock: color(palette.preview_dock),
             window_tint: color(palette.window_tint),
             menu_tint: color(palette.menu_tint),
@@ -898,15 +890,15 @@ pub mod menu_glass {
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
-    pub const LIGHT_SATURATION: f64 = 2.6;
+    pub const LIGHT_SATURATION: f64 = 3.0;
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
-    pub const LIGHT_CONTRAST: f64 = 0.35;
+    pub const LIGHT_CONTRAST: f64 = 0.18;
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
-    pub const LIGHT_BRIGHTNESS: f64 = 1.45;
+    pub const LIGHT_BRIGHTNESS: f64 = 1.55;
     /// The glass of menus, dialogs and notifications. It is as clear as a window, but it evens out the
     /// brightness behind it, so its words can be read over pure black, pure white and strong colors.
     /// In this order: blur, color, contrast, brightness, then color.menu-tint.
@@ -1339,11 +1331,9 @@ pub mod dock {
     pub const GAP: f64 = 6.0;
     /// The thin line between the search field and the apps.
     pub const SEPARATOR_HEIGHT: f64 = 28.0;
-    /// Feather icons in the tiles, apps' own colored icons, the logo.
+    /// The logo, and larger icons elsewhere: in a question, a message, an empty folder.
     pub const TILE_ICON: f64 = 24.0;
-    /// Feather icons in the tiles, apps' own colored icons, the logo.
-    pub const APP_ICON: f64 = 32.0;
-    /// Feather icons in the tiles, apps' own colored icons, the logo.
+    /// The logo, and larger icons elsewhere: in a question, a message, an empty folder.
     pub const LOGO: f64 = 28.0;
     /// The running dot under an icon, and its distance from the dock's bottom edge.
     pub const RUNNING_DOT: f64 = 3.0;
@@ -1430,10 +1420,8 @@ pub mod search {
     pub const ROW_ICON: f64 = 16.0;
     /// A result row: its height, its icon, and the space between icon and name.
     pub const ROW_GAP: f64 = 12.0;
-    /// The best match's row and icon.
+    /// The best match's row.
     pub const BEST_HEIGHT: f64 = 60.0;
-    /// The best match's row and icon.
-    pub const BEST_ICON: f64 = 24.0;
     /// Space around the "No apps match" message.
     pub const EMPTY_PADDING: f64 = 14.0;
     /// The panel is at most a label and this many rows tall; longer lists scroll.
@@ -1489,8 +1477,6 @@ pub mod settings {
     pub const FACT_ROW_HEIGHT: f64 = 42.0;
     /// Space between things in a row.
     pub const ITEM_GAP: f64 = 12.0;
-    /// Space between a row's name and its explanation.
-    pub const LINE_GAP: f64 = 3.0;
     /// Small icons: arrows, ticks, the x that removes an app, the handle that drags one.
     pub const SMALL_ICON: f64 = 14.0;
     /// Space between a small icon and the text it belongs to.
@@ -1499,8 +1485,6 @@ pub mod settings {
     pub const PREVIEW_HEIGHT: f64 = 126.0;
     /// The pictures of light and dark mode: their height, and the space between them.
     pub const PREVIEW_GAP: f64 = 18.0;
-    /// The ring around the chosen picture (color.accent) sits this far outside it.
-    pub const PREVIEW_RING: f64 = 3.0;
     /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
     pub const PREVIEW_BAR: f64 = 6.0;
     /// In the pictures: the top bar, a window (its place, size, corners) and the dock.
@@ -1581,10 +1565,8 @@ pub mod control {
     pub const RING_WIDTH: f64 = 3.0;
     /// Things that slide to a new place: the chosen one of a few, a tick box filling.
     pub const SLIDE_MS: u32 = 220;
-    /// Something pressed gets this small, this fast.
+    /// Something pressed gets this small.
     pub const PRESS_SCALE: f64 = 0.97;
-    /// Something pressed gets this small, this fast.
-    pub const PRESS_TIME_MS: u32 = 60;
     /// Words in tabs, chips, choices and days.
     pub const TEXT: f64 = 13.0;
     /// A number typed as a code.
@@ -1775,8 +1757,6 @@ pub mod list {
     pub const TREE_ARROW: f64 = 20.0;
     /// A person without a picture.
     pub const AVATAR: f64 = 30.0;
-    /// A table's first column is this many times as wide as the others.
-    pub const TABLE_FIRST: usize = 2;
     /// The narrowest menu.
     pub const MENU_NARROWEST: f64 = 180.0;
     /// Resting on a row opens its inner menu after this long, or closes the one that is open.
