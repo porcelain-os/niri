@@ -563,9 +563,8 @@ impl<W: LayoutElement> Workspace<W> {
 
         let fractional_scale_changed = self.scale.fractional_scale() != scale.fractional_scale();
 
-        // Porcelain: the top bar and the dock give up their space for a maximized window and take
-        // it back afterwards. Windows that move because of it (the maximized one) glide there
-        // instead of jumping, even in the middle of maximizing.
+        // Porcelain: when the top bar or the dock comes or goes, windows that move because of it (the
+        // maximized one) glide there instead of jumping, even in the middle of maximizing.
         let glide = self.options.layout.floating_by_default
             && !scale_transform_changed
             && self.view_size == size;

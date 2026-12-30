@@ -42,17 +42,18 @@ upstream.
   with Reduce motion, at once). Keyboard moves and screen changes keep to the
   same limits; a window taller than the screen hangs from below the top bar.
   Floating positions are fractions of the whole output, not of the working
-  area, so windows stay put when the bar and the dock give up their space for
-  a maximized window. Code: `recompute_logical_pos` and `pos_area` in
-  `src/layout/floating.rs`, tests in `src/tests/porcelain_reach.rs`.
+  area, so windows stay put when the bar or the dock comes or goes. Code:
+  `recompute_logical_pos` and `pos_area` in `src/layout/floating.rs`, tests
+  in `src/tests/porcelain_reach.rs`.
 - Maximize, unmaximize and fullscreen glide in one piece: the window's move
   waits until the app redraws at its new size, then position and size animate
   together, so no edge moves one way and then back. A slow app starts later,
   not in two parts (only one that hangs for a second moves without it).
   Unmaximizing in the middle turns around from where the window is. A
-  maximized window gets the whole output right away, not first the space
-  between the bar and the dock, so the app redraws once. Windows moved by the
-  bar and the dock giving up or taking back their space glide too.
+  maximized window takes the working area, so the bar and the dock stay in
+  view, less the gap `space.maximized-gap` on every side, in whole pixels of
+  the screen (`maximized_area` in `src/layout/scrolling.rs`). When the bar or
+  the dock comes or goes, it glides into its new place.
   The part a growing window uncovers is solid from the first frame; only where
   the old and the new picture overlap do they crossfade (`resize.frag`).
   `src/tests/porcelain_jitter.rs` measures every frame; run its ignored test

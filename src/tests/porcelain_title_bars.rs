@@ -186,19 +186,19 @@ fn maximized_window_keeps_its_title_bar() {
     niri.layout.toggle_maximized(&window);
     f.double_roundtrip(id);
 
-    // The window gets the full height minus the bar.
+    // The window gets the full height minus the bar and the gap around it.
     assert_snapshot!(
         f.client(id).window(&surface).format_recent_configures(),
-        @"size: 1920 × 1044, bounds: 1888 × 1048, states: [TiledLeft, TiledRight, TiledTop, TiledBottom, Activated, Maximized]"
+        @"size: 1916 × 1040, bounds: 1888 × 1048, states: [TiledLeft, TiledRight, TiledTop, TiledBottom, Activated, Maximized]"
     );
 
     let window = f.client(id).window(&surface);
-    window.set_size(1920, 1044);
+    window.set_size(1916, 1040);
     window.ack_last_and_commit();
     f.double_roundtrip(id);
 
     let layout = only_window_layout(&mut f);
-    assert_eq!(layout.tile_size, (1920., 1080.));
+    assert_eq!(layout.tile_size, (1916., 1076.));
     assert_eq!(layout.window_offset_in_tile, (0., 36.));
 }
 

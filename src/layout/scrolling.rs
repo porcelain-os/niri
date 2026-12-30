@@ -3,6 +3,7 @@ use std::iter::{self, zip};
 use std::rc::Rc;
 use std::time::Duration;
 
+use niri_config::porcelain::theme::space;
 use niri_config::utils::MergeWith as _;
 use niri_config::{CenterFocusedColumn, PresetSize, Struts};
 use niri_ipc::{ColumnDisplay, SizeChange, WindowLayout};
@@ -450,7 +451,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
 
     /// The area that maximized windows take.
     fn maximized_area(&self) -> Rectangle<f64, Logical> {
-        maximized_area(&self.options, self.view_size, self.parent_area)
+        maximized_area(&self.options, self.parent_area, self.scale)
     }
 
     /// Porcelain: the maximized or fullscreen window that covers the screen, if the active column
@@ -4196,7 +4197,7 @@ impl<W: LayoutElement> Column<W> {
 
     /// The area that maximized windows take.
     fn maximized_area(&self) -> Rectangle<f64, Logical> {
-        maximized_area(&self.options, self.view_size, self.parent_area)
+        maximized_area(&self.options, self.parent_area, self.scale)
     }
 
     pub fn is_pending_maximized(&self) -> bool {
@@ -5233,7 +5234,13 @@ impl<W: LayoutElement> Column<W> {
         match self.sizing_mode() {
             SizingMode::Normal => (),
             SizingMode::Maximized => {
-                origin.y += self.maximized_area().loc.y;
+                let area = self.maximized_area();
+                origin.y += area.loc.y;
+                // Porcelain: a stacked window starts at the screen's left edge. The view scrolls to
+                // the others.
+                if self.stacked_x(0.).is_some() {
+                    origin.x += area.loc.x;
+                }
                 return origin;
             }
             SizingMode::Fullscreen => return origin,
@@ -5549,20 +5556,28 @@ fn compute_new_view_offset(
     }
 }
 
-/// The area that maximized windows take: the working area, or with Porcelain the whole output.
-///
-/// The top bar and the dock give up their space once a window is maximized. Asking the app for the
-/// whole output right away makes it redraw once, not twice, and the frame glides once.
+/// The area that maximized windows take: the working area. Porcelain: a little inside of it, so the
+/// top bar and the dock stay in view, with the same thin gap on all sides.
 fn maximized_area(
     options: &Options,
-    view_size: Size<f64, Logical>,
     parent_area: Rectangle<f64, Logical>,
+    scale: f64,
 ) -> Rectangle<f64, Logical> {
-    if options.layout.floating_by_default {
-        Rectangle::from_size(view_size)
-    } else {
-        parent_area
+    if !options.layout.floating_by_default {
+        return parent_area;
     }
+
+    // In whole pixels of the screen. The window is asked for the whole logical size nearest to
+    // what is left.
+    let gap = f64::max(1., (space::MAXIMIZED_GAP * scale).floor());
+    let inside = |loc: f64, size: f64| {
+        let from = (loc * scale).round() + gap;
+        let to = ((loc + size) * scale).round() - gap;
+        (from / scale, f64::max(1., ((to - from) / scale).round()))
+    };
+    let (x, w) = inside(parent_area.loc.x, parent_area.size.w);
+    let (y, h) = inside(parent_area.loc.y, parent_area.size.h);
+    Rectangle::new(Point::from((x, y)), Size::from((w, h)))
 }
 
 fn compute_working_area(
