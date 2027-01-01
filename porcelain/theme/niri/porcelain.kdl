@@ -119,6 +119,18 @@ layer-rule {
     }
 }
 
+// A notification: a popup of the menus' glass, with radius.card corners.
+layer-rule {
+    match namespace="^porcelain-notice$"
+
+    popups {
+        geometry-corner-radius 16
+        background-effect {
+            blur true
+        }
+    }
+}
+
 // The window that asks for the password: a popup of the menus' glass, with radius.dialog corners.
 layer-rule {
     match namespace="^porcelain-password$"

@@ -156,6 +156,7 @@ upstream.
   `src/tests/porcelain_password.rs`. Two of them need root:
   `cargo test porcelain_password -- --ignored`.
 - Menus and banners (popups of layer surfaces) fade and grow in, and fade out.
+  Notifications (`porcelain-notice`) slide in from the right instead of growing.
   At the `debug` log level (the default), niri logs when each one got on the
   screen and how long it stayed: `popup of porcelain-banner on screen ...`.
 - Tests for all of the above: `src/tests/porcelain_title_bars.rs`. The test

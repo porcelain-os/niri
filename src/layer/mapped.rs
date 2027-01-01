@@ -100,11 +100,33 @@ enum PasswordStage {
     Over,
 }
 
-/// Porcelain: menus open fading in and growing out of the corner they hang from; they close
-/// fading out (the deck's Motion · Shell slide).
-const POPUP_OPEN_MS: u32 = theme::motion::POPUP_OPEN_MS;
-const POPUP_CLOSE_MS: u32 = theme::motion::POPUP_CLOSE_MS;
-const POPUP_FROM_SCALE: f64 = theme::motion::POPUP_FROM_SCALE;
+/// Porcelain: how a popup comes and goes (the deck's Motion · Shell slide). It always fades.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct PopupStyle {
+    open_ms: u32,
+    close_ms: u32,
+    /// It grows from this size, out of the corner it hangs from.
+    from_scale: f64,
+    /// It slides in from this far to the right, in logical pixels.
+    slide: f64,
+}
+
+const MENU_STYLE: PopupStyle = PopupStyle {
+    open_ms: theme::motion::POPUP_OPEN_MS,
+    close_ms: theme::motion::POPUP_CLOSE_MS,
+    from_scale: theme::motion::POPUP_FROM_SCALE,
+    slide: 0.,
+};
+
+const NOTICE_STYLE: PopupStyle = PopupStyle {
+    open_ms: theme::notice::SLIDE_IN_MS,
+    close_ms: theme::notice::FADE_OUT_MS,
+    from_scale: 1.,
+    slide: theme::notice::SLIDE,
+};
+
+/// The shell's notifications.
+const NOTICE_NAMESPACE: &str = "porcelain-notice";
 
 #[derive(Debug, Default)]
 struct PopupMotion {
@@ -277,7 +299,7 @@ impl MappedLayer {
                 .entry(popup.wl_surface().clone())
                 .or_insert_with(|| ShownPopup {
                     open: matches!(popup, PopupKind::Xdg(_))
-                        .then(|| self.popup_animation(POPUP_OPEN_MS)),
+                        .then(|| self.popup_animation(self.popup_style().open_ms)),
                     buffer: OffscreenBuffer::default(),
                     offset,
                     xray_pos: XrayPos::new(Point::default(), 1.),
@@ -326,6 +348,24 @@ impl MappedLayer {
         self.rules.baba_is_float
             || !motion.closing.is_empty()
             || motion.shown.values().any(|p| p.open.is_some())
+    }
+
+    /// Porcelain: how this layer surface's popups come and go.
+    fn popup_style(&self) -> PopupStyle {
+        let style = if self.surface.namespace() == NOTICE_NAMESPACE {
+            NOTICE_STYLE
+        } else {
+            MENU_STYLE
+        };
+        if self.reduce_motion {
+            PopupStyle {
+                from_scale: 1.,
+                slide: 0.,
+                ..style
+            }
+        } else {
+            style
+        }
     }
 
     /// Porcelain: a popup animation: the deck's glide curve, or a plain fade with Reduce motion.
@@ -383,7 +423,7 @@ impl MappedLayer {
         }
         match buffer.render(ctx.renderer, Scale::from(self.scale), &elements) {
             Ok((elem, _, _)) => self.popup_motion.borrow_mut().closing.push(ClosingPopup {
-                anim: self.popup_animation(POPUP_CLOSE_MS),
+                anim: self.popup_animation(self.popup_style().close_ms),
                 seen: shown.seen,
                 _buffer: buffer,
                 elem,
@@ -706,7 +746,7 @@ impl MappedLayer {
                 continue;
             };
 
-            // Drawn offscreen, then faded and grown from the corner it hangs from.
+            // Drawn offscreen, then faded, and grown from the corner it hangs from or slid in.
             let mut gles = ctx.as_gles();
             let mut elements = Vec::new();
             {
@@ -723,17 +763,15 @@ impl MappedLayer {
             }
             match shown.buffer.render(gles.renderer, scale, &elements) {
                 Ok((elem, _, _)) => {
-                    let from = if self.reduce_motion {
-                        1.
-                    } else {
-                        POPUP_FROM_SCALE
-                    };
+                    let style = self.popup_style();
+                    let from = style.from_scale;
                     let progress = anim.value();
                     let alpha = anim.clamped_value().clamp(0., 1.) as f32;
                     let origin = Self::popup_origin(&popup, offset);
                     let origin = origin.to_physical_precise_round(scale);
                     let zoom = (from + (1. - from) * progress).max(0.);
-                    let shift = location.to_physical_precise_round(scale);
+                    let slide = Point::from((style.slide * (1. - progress), 0.));
+                    let shift = (location + slide).to_physical_precise_round(scale);
                     let elem =
                         RescaleRenderElement::from_element(elem.with_alpha(alpha), origin, zoom);
                     let elem = RelocateRenderElement::from_element(elem, shift, Relocate::Relative);

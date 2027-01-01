@@ -122,6 +122,10 @@ install -Dpm0644 porcelain/theme/niri/porcelain.kdl -t %{buildroot}%{_datadir}/n
 %{zsh_completions_dir}/_niri
 
 %changelog
+* Fri Jan 01 2027 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-23.porcelain
+- Notifications slide in from the right and fade out
+- A screenshot says in plainer words that it is saved and copied
+
 * Wed Dec 30 2026 Siimonwith2is <219548625+Siimonwith2is@users.noreply.github.com> - 1:26.04-22.porcelain
 - A maximized window takes the room between the top bar and the dock, which stay in view, with a gap
   of 2 px around it

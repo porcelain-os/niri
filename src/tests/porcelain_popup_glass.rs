@@ -134,12 +134,22 @@ fn open_banner(s: &mut Scene, w: i32) -> (XdgPopup, XdgSurface, WlSurface) {
 }
 
 fn map_banner(s: &mut Scene, w: i32) -> (XdgPopup, XdgSurface, WlSurface) {
-    let parent = open_layer(s, "porcelain-banner", 1, 1);
+    map_popup(s, "porcelain-banner", w, [0; 4])
+}
+
+/// A popup of an invisible layer surface, all in one color.
+fn map_popup(
+    s: &mut Scene,
+    namespace: &str,
+    w: i32,
+    color: [u8; 4],
+) -> (XdgPopup, XdgSurface, WlSurface) {
+    let parent = open_layer(s, namespace, 1, 1);
     let id = s.id;
     let (full_w, full_h) = (w + 2 * SHADOW, BANNER_H + 2 * SHADOW);
-    let clear = vec![0; (full_w * full_h * 4) as usize];
+    let picture = color.repeat((full_w * full_h) as usize);
     let client = s.f.client(id);
-    let buffer = client.picture_buffer(full_w, full_h, &clear);
+    let buffer = client.picture_buffer(full_w, full_h, &picture);
     let qh = client.qh.clone();
     let base = client.state.xdg_wm_base.clone().unwrap();
     let compositor = client.state.compositor.clone().unwrap();
@@ -348,4 +358,28 @@ fn egl_glass_of_a_closing_banner_stays_the_same() {
     let wallpaper = stripes();
     let behind = [wallpaper[i + 2], wallpaper[i + 1], wallpaper[i]];
     assert_eq!(pixel(&gone, X + 50, Y), behind);
+}
+
+/// A notification comes in from the right, and ends at its place.
+#[test]
+fn egl_a_notification_slides_in() {
+    let mut s = scene(false, "");
+    s.settle();
+    let before = draw(&mut s);
+    let start = s.stop_clock();
+    map_popup(&mut s, "porcelain-notice", BANNER_W, [0, 0, 0, 255]);
+    s.frame();
+
+    let y = Y + BANNER_H / 2;
+    let (left, right) = (X - SHADOW, X + BANNER_W + SHADOW);
+    let covered = |s: &mut Scene, x: i32| {
+        let now = draw(s);
+        apart(pixel(&now, x, y), pixel(&before, x, y)) > 0
+    };
+    s.at(start, 20);
+    assert!(!covered(&mut s, left), "it starts at its place");
+    assert!(covered(&mut s, right + 1), "it doesn't come from the right");
+    s.at(start, 1000);
+    assert!(covered(&mut s, left));
+    assert!(!covered(&mut s, right + 1));
 }
