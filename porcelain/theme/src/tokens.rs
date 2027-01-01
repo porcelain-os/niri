@@ -1793,6 +1793,24 @@ pub mod notice {
     /// Notifications (a card at the top right), the small message with Undo, and the banner that shows what
     /// a key changed: volume, microphone, brightness or keyboard language.
     pub const WIDTH: f64 = 324.0;
+    /// It comes in from the right while it fades in, and only fades out.
+    pub const SLIDE: f64 = 16.0;
+    /// It comes in from the right while it fades in, and only fades out.
+    pub const SLIDE_IN_MS: u32 = 220;
+    /// It comes in from the right while it fades in, and only fades out.
+    pub const FADE_OUT_MS: u32 = 160;
+    /// Between two of them, and how many there are at once: a new one sends the oldest away.
+    pub const BETWEEN: f64 = 6.0;
+    /// Between two of them, and how many there are at once: a new one sends the oldest away.
+    pub const MOST: usize = 3;
+    /// It shows this many lines of its text, and this many in the list behind the bell.
+    pub const LINES: usize = 3;
+    /// It shows this many lines of its text, and this many in the list behind the bell.
+    pub const LIST_LINES: usize = 2;
+    /// The list keeps the newest ones.
+    pub const LIST_MOST: usize = 8;
+    /// The dot on the bell while the list has something new.
+    pub const DOT: f64 = 5.0;
     /// How long a notification and a small message stay.
     pub const STAY_MS: u32 = 6000;
     /// How long a notification and a small message stay.

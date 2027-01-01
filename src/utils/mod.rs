@@ -568,6 +568,11 @@ pub fn show_screenshot_notification(image_path: Option<&Path>) -> anyhow::Result
     }
 
     let actions: &[&str] = &[];
+    let (title, text) = if image_url.is_some() {
+        ("Screenshot saved", "Copied too, ready to paste")
+    } else {
+        ("Screenshot copied", "Ready to paste")
+    };
 
     conn.call_method(
         Some("org.freedesktop.Notifications"),
@@ -578,8 +583,8 @@ pub fn show_screenshot_notification(image_path: Option<&Path>) -> anyhow::Result
             "niri",
             0u32,
             image_url.as_ref().map(|url| url.as_str()).unwrap_or(""),
-            "Screenshot captured",
-            "You can paste the image from the clipboard.",
+            title,
+            text,
             actions,
             HashMap::from([
                 ("transient", zvariant::Value::Bool(true)),
